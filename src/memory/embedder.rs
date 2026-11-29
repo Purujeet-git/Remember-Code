@@ -7,8 +7,10 @@ pub struct Embedder {
 
 impl Embedder {
     pub fn new() -> Result<Self> {
+        let cache_dir = crate::config::app_dir()?.join("models");
         let model = TextEmbedding::try_new(
             TextInitOptions::new(EmbeddingModel::AllMiniLML6V2)
+                .with_cache_dir(cache_dir)
                 .with_show_download_progress(true),
         )?;
         Ok(Self { model })

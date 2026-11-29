@@ -33,13 +33,17 @@ pub fn save_last_session(
         matched_playbook_id,
     };
     let json = serde_json::to_string_pretty(&session)?;
-    fs::write(SESSION_FILE, json)?;
+    fs::write(crate::config::session_path()?, json)?;
     Ok(())
 }
 
+
+
+
 pub fn load_last_session() -> Result<LastSession> {
-    let data = fs::read_to_string(SESSION_FILE)
-        .context("No recent session found. Run `ask` before `save`.")?;
+    let path = crate::config::session_path()?;
+    let data = fs::read_to_string(path)
+        .context("No recent session found. Run `remember-code ask` before `save`.")?;
     Ok(serde_json::from_str(&data)?)
 }
 

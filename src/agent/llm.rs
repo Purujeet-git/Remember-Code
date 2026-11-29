@@ -2,13 +2,18 @@ use anyhow::{anyhow, Result};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::env;
+use futures_util::StreamExt;
+use std::io::{self,Write};
 
 #[derive(Serialize)]
 struct ChatRequest {
     model:String,
     messages: Vec<Message>,
     max_tokens: u32,
+    stream:bool,
 }
+
+
 
 #[derive(Serialize,Deserialize,Clone)]
 pub struct Message {
@@ -44,6 +49,64 @@ impl LlmClient {
         }
     }
 
+    pub async fn chat_stream(&self,system_prompt:&str,user_prompt:&str) -> Result<String> {
+        let url = format!("{}/chat/completions",self.base_url.trim_end_matches('/'));
+
+        let body = ChatRequest {
+            model: self.model.clone(),
+            messages: vec![
+                Message {role:"system".into(),content:system_prompt.into()},
+                Message {role:"user".into(),content:user_prompt.into()},
+            ],
+            max_tokens:4096,
+            stream:true, 
+        };
+
+        let res = self
+            .client
+            .post(&url)
+            .bearer_auth(&self.api_key)
+            .json(&body)
+            .send()
+            .await?;
+        
+        if !res.status().is_success() {
+            let err_text = res.text().await?;
+            return Err(anyhow!("LLM API error: {err_text}"));
+        }
+
+        let mut stream = res.bytes_stream();
+        let mut full_response = String::new();
+        let mut buffer = String::new();
+        let mut stdout = io::stdout();
+
+        while let Some(chunk) = stream.next().await {
+            let bytes = chunk?;
+            buffer.push_str(&String::from_utf8_lossy(&bytes));
+
+            while let Some(newline_idx) = buffer.find('\n') {
+                let line = buffer[..newline_idx].trim().to_string();
+                buffer.drain(..=newline_idx);
+
+                // Fixed: "data:" with NO space before the colon
+                if let Some(data) = line.strip_prefix("data:").map(str::trim) {
+                    if data == "[DONE]" {
+                        break;
+                    }
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(data) {
+                        if let Some(content) = val["choices"][0]["delta"]["content"].as_str() {
+                            print!("{content}");
+                            stdout.flush()?;
+                            full_response.push_str(content);
+                        }
+                    }
+                }
+            }
+        }
+        println!();
+        Ok(full_response)
+    }
+
     pub async fn chat(&self, system_prompt:&str,user_prompt:&str) -> Result<String> {
         let url = format!("{}/chat/completions",self.base_url.trim_end_matches("/"));
 
@@ -54,6 +117,7 @@ impl LlmClient {
                 Message {role:"user".into(),content:user_prompt.into()},
             ],
             max_tokens: 4096,
+            stream:false,
         };
 
         let res = self 

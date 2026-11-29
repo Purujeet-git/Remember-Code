@@ -13,6 +13,8 @@ pub enum Commands {
     Ask {
         /// Your coding prompt
         prompt:String,
+        #[arg(short, long = "file")]
+        files:Vec<String>,
     },
     //Distill the last answer into a reusable local playbook
     Save,
@@ -22,4 +24,5 @@ pub enum Commands {
     Forget{
         id:i64,
     },
+    Config,
 }
