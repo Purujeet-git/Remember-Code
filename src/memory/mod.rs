@@ -19,6 +19,12 @@ impl MemoryEngine {
         Ok(Self {embedder,store})
     }
 
+    pub fn open_silent<P: AsRef<Path>>(db_path:P) -> Result<Self> {
+        let embedder = Embedder::new_silent()?;
+        let store = VectorStore::open(db_path)?;
+        Ok(Self { embedder, store })
+    }
+
     pub fn save_playbook(&mut self,playbook:&Playbook) -> Result<i64> {
         let index_text = format!(
             "{} | Stack:{} | {}",

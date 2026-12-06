@@ -1,7 +1,7 @@
 use clap::{Parser,Subcommand};
 
 #[derive(Parser)]
-#[command(name = "remeber-code",about="Local-first AI coding assistant with procedural memory")]
+#[command(name = "remember-code",about="Local-first AI coding assistant with procedural memory")]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Commands,
@@ -25,4 +25,6 @@ pub enum Commands {
         id:i64,
     },
     Config,
+    /// Run as a stdio MCP server (for Antigravity & MCP Server)
+    Mcp,
 }

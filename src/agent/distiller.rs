@@ -4,8 +4,6 @@ use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::fs;
 
-const SESSION_FILE: &str = ".last_session.json";
-
 #[derive(Serialize, Deserialize)]
 pub struct LastSession {
     pub prompt: String,

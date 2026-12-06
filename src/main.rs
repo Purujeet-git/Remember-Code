@@ -5,7 +5,6 @@ use remember_code::agent::distiller::{distill_playbook, load_last_session, save_
 use remember_code::agent::llm::LlmClient;
 use remember_code::cli::{Cli, Commands};
 use remember_code::memory::MemoryEngine;
-use serde_json::to_string;
 use std::fs;
 
 const HIT_THRESHOLD: f64 = 1.15;
@@ -14,6 +13,11 @@ const HIT_THRESHOLD: f64 = 1.15;
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     // let mut engine = MemoryEngine::open("forge_memory.db")?;
+
+    if let Commands::Mcp = cli.command{
+        return remember_code::mcp::run().await;
+    }
+
 
     if let Commands::Config = cli.command {
         remember_code::config::run_setup_wizard()?;
@@ -26,7 +30,7 @@ async fn main() -> Result<()> {
     let mut engine = MemoryEngine::open(db_path)?;
 
     match cli.command {
-        Commands::Config => unreachable!(),
+        Commands::Config | Commands::Mcp => unreachable!(),
         Commands::Ask { prompt, files } => {
             let matches = engine.recall(&prompt, 1)?;
             let llm = LlmClient::from_env();

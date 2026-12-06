@@ -7,12 +7,21 @@ pub struct Embedder {
 
 impl Embedder {
     pub fn new() -> Result<Self> {
+        Self::with_progress(true)  
+    }
+
+    pub fn new_silent() -> Result<Self> {
+        Self::with_progress(false)
+    }
+
+    fn with_progress(show_progress:bool) -> Result<Self> {
         let cache_dir = crate::config::app_dir()?.join("models");
         let model = TextEmbedding::try_new(
             TextInitOptions::new(EmbeddingModel::AllMiniLML6V2)
                 .with_cache_dir(cache_dir)
-                .with_show_download_progress(true),
+                .with_show_download_progress(show_progress),   
         )?;
+
         Ok(Self { model })
     }
 

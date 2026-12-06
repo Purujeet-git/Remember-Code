@@ -1,5 +1,5 @@
 use anyhow::Result;
-use std::fs::{self, File};
+use std::fs::{self};
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
