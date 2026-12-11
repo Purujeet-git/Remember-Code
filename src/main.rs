@@ -9,18 +9,233 @@ use std::fs;
 
 const HIT_THRESHOLD: f64 = 1.15;
 
+async fn run_github_import(
+    engine: &mut MemoryEngine,
+    user_override: Option<String>,
+    explicit_repos: Vec<String>,
+    force_raw: bool,
+) -> Result<()> {
+    remember_code::config::load_env();
+
+    let (username, token) = if let Some(u) = user_override {
+        (u, std::env::var("GITHUB_TOKEN").ok())
+    } else if let Ok(u) = std::env::var("GITHUB_USERNAME") {
+        if u.trim().is_empty() {
+            remember_code::config::prompt_github_setup()?
+        } else {
+            (u, std::env::var("GITHUB_TOKEN").ok())
+        }
+    } else {
+        remember_code::config::prompt_github_setup()?
+    };
+
+    let selected_slugs: Vec<(String, String)> = if !explicit_repos.is_empty() {
+        explicit_repos
+            .iter()
+            .map(|r| remember_code::github::parse_repo_slug(r, Some(&username)))
+            .collect::<Result<Vec<_>>>()?
+    } else {
+        println!("Fetching repositories for @{username}...");
+        let repos = remember_code::github::list_repos(Some(&username), token.as_deref()).await?;
+
+        if repos.is_empty() {
+            println!("No repositories found for @{username}.");
+            return Ok(());
+        }
+
+        println!("\n Your Github Repositories:");
+        for (i, repo) in repos.iter().enumerate() {
+            let lang = repo.language.as_deref().unwrap_or("Unknown");
+            let desc = repo.description.as_deref().unwrap_or("");
+            println!(" [{:>2}] {} ({}) - {}", i + 1, repo.full_name, lang, desc);
+        }
+
+        let selection = remember_code::config::prompt_repo_selection()?;
+
+        if selection.trim().eq_ignore_ascii_case("all") {
+            repos
+                .iter()
+                .map(|r| remember_code::github::parse_repo_slug(&r.full_name, Some(&username)))
+                .collect::<Result<Vec<_>>>()?
+        } else {
+            let mut chosen = Vec::new();
+            for token_part in selection
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if let Ok(idx) = token_part.parse::<usize>() {
+                    if idx >= 1 && idx <= repos.len() {
+                        chosen.push(remember_code::github::parse_repo_slug(
+                            &repos[idx - 1].full_name,
+                            Some(&username),
+                        )?);
+                    } else {
+                        eprintln!("Skipping out-of-range index: {idx}");
+                    }
+                } else {
+                    chosen.push(remember_code::github::parse_repo_slug(
+                        token_part,
+                        Some(&username),
+                    )?);
+                }
+            }
+            chosen
+        }
+    };
+
+    if selected_slugs.is_empty() {
+        println!("No repositories selected.");
+        return Ok(());
+    }
+
+    let use_raw_code = if force_raw {
+        true
+    } else {
+        remember_code::config::prompt_index_mode()?
+    };
+
+   let mut raw_queue: Vec<remember_code::github::RepoCodePreview> = Vec::new();
+    let mut distill_queue: Vec<(String, String)> = Vec::new();
+
+    if use_raw_code {
+        println!("\nScanning repository trees to estimate time and API usage...");
+        let mut normal_previews = Vec::new();
+        let mut large_previews = Vec::new();
+
+        for (owner, repo_name) in &selected_slugs {
+            match remember_code::github::preview_repo_code(owner, repo_name, token.as_deref()).await
+            {
+                Ok(p) if p.file_paths.is_empty() => {
+                    println!("  - [{}] Skipping (no indexable source files).", p.repo.full_name);
+                }
+                Ok(p) if p.is_large_repo() => large_previews.push(p),
+                Ok(p) => normal_previews.push(p),
+                Err(e) => eprintln!("  [Error scanning {owner}/{repo_name}]: {e}"),
+            }
+        }
+
+        if !normal_previews.is_empty() {
+            let files: usize = normal_previews.iter().map(|p| p.file_paths.len()).sum();
+            let chunks: usize = normal_previews.iter().map(|p| p.estimated_chunks).sum();
+            let secs: u64 = normal_previews.iter().map(|p| p.estimated_seconds).sum();
+
+            println!("\nStandard Repositories Ready for Direct-to-Vector:");
+            println!(
+                "  • {} repos | {} source files | ~{} vector chunks | ~{}s estimated",
+                normal_previews.len(),
+                files,
+                chunks,
+                secs
+            );
+            for p in &normal_previews {
+                for w in &p.warnings {
+                    println!("  • [{}] {w}", p.repo.full_name);
+                }
+            }
+
+            if remember_code::config::prompt_confirm_raw()? {
+                raw_queue.extend(normal_previews);
+            } else {
+                println!("Skipped standard repositories.");
+            }
+        }
+
+        for p in large_previews {
+            match remember_code::config::prompt_large_repo_choice(
+                &p.repo.full_name,
+                p.file_paths.len(),
+                p.estimated_chunks,
+                p.estimated_seconds,
+            )? {
+                remember_code::config::LargeRepoDecision::IncludeAllCode => {
+                    raw_queue.push(p);
+                }
+                remember_code::config::LargeRepoDecision::DistillInstead => {
+                    let slug = remember_code::github::parse_repo_slug(&p.repo.full_name, None)?;
+                    distill_queue.push(slug);
+                }
+                remember_code::config::LargeRepoDecision::Skip => {
+                    println!("Skipped {}.", p.repo.full_name);
+                }
+            }
+        }
+    } else {
+        distill_queue = selected_slugs;
+    }
+
+    for preview in raw_queue {
+        let repo_slug = preview.repo.full_name.clone();
+        let prefix = format!("[Code] {repo_slug}:");
+        let removed = engine.forget_by_prefix(&prefix)?;
+        if removed > 0 {
+            println!("\nReplaced {removed} previous code chunks for {repo_slug}.");
+        }
+
+        println!(
+            "\nFetching & chunking {} files from {repo_slug}...",
+            preview.file_paths.len()
+        );
+        let result =
+            remember_code::github::fetch_all_repo_playbooks(&preview, token.as_deref()).await?;
+
+        if result.rate_limited {
+            eprintln!(
+                "  [Warning] GitHub rate limit reached mid-run! Saving {} files fetched so far...",
+                result.files_indexed
+            );
+        }
+
+        println!(
+            "  Embedding {} chunks into sqlite-vec (batch size 32)...",
+            result.playbooks.len()
+        );
+        let saved = engine.save_playbooks_batch(&result.playbooks)?;
+        println!(
+            "  [Indexed {saved} vectors across {} files from {repo_slug} ({} skipped)]",
+            result.files_indexed, result.files_skipped
+        );
+    }
+
+    if !distill_queue.is_empty() {
+        let llm = LlmClient::from_env();
+        for (owner, repo_name) in distill_queue {
+            println!("\nInspecting {owner}/{repo_name}...");
+            let digest =
+                remember_code::github::fetch_repo_digest(&owner, &repo_name, token.as_deref())
+                    .await?;
+            println!(
+                "  Read {} files — distilling architectural playbooks...",
+                digest.files.len()
+            );
+
+            let playbooks = remember_code::github::distill_repo_playbooks(&llm, &digest).await?;
+            for pb in playbooks {
+                let id = engine.save_playbook(&pb)?;
+                println!("  [Saved Playbook #{id}] {} ({})", pb.title, pb.stack);
+            }
+        }
+    }
+    println!("\nDone! All reference playbooks are now embedded in your vector memory.");
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     // let mut engine = MemoryEngine::open("forge_memory.db")?;
 
-    if let Commands::Mcp = cli.command{
+    if let Commands::Mcp = cli.command {
         return remember_code::mcp::run().await;
     }
 
-
     if let Commands::Config = cli.command {
-        remember_code::config::run_setup_wizard()?;
+        let import_github = remember_code::config::run_setup_wizard()?;
+        if import_github {
+            let db_path = remember_code::config::db_path()?;
+            let mut engine = MemoryEngine::open(db_path)?;
+            run_github_import(&mut engine, None, Vec::new(), false).await?;
+        }
         return Ok(());
     }
 
@@ -31,6 +246,13 @@ async fn main() -> Result<()> {
 
     match cli.command {
         Commands::Config | Commands::Mcp => unreachable!(),
+        Commands::Github { user, repos, raw } => {
+            run_github_import(&mut engine, user, repos, raw).await?;
+        }
+        Commands::ForgetAllCode => {
+            let removed = engine.forget_by_prefix("[Code] ")?;
+            println!("Removed {removed} raw-code chunks across all repositories.");
+        }
         Commands::Ask { prompt, files } => {
             let matches = engine.recall(&prompt, 1)?;
             let llm = LlmClient::from_env();
@@ -130,12 +352,29 @@ async fn main() -> Result<()> {
         }
 
         Commands::List => {
-            let playbooks = engine.list()?;
-            if playbooks.is_empty() {
-                println!("No playbooks saved yet. Run `ask` then `save` to teach remember-code.");
-            } else {
-                for pb in playbooks {
-                    println!("[#{}] {} ({})", pb.id.unwrap_or(0), pb.title, pb.stack);
+            let curated = engine.list_curated()?;
+            let repos = engine.list_indexed_repos()?;
+
+            if !curated.is_empty() && repos.is_empty() {
+                println!("No playbooks saved yet. Run `ask` then `save`, or `remember-code github`.");
+            }else{
+                if !curated.is_empty() {
+                    println!("Curated Playbooks:");
+                    for pb in curated {
+                        println!("  [#{}] {} ({})",pb.id.unwrap_or(0),pb.title,pb.stack);
+                    }
+                }
+
+                if !repos.is_empty() {
+                    let total_chunks: usize = repos.iter().map(|(_,c)| *c).sum();
+                    println!(
+                        "\nIndexed Github Repositories ({} repos, {} code vectors):",
+                        repos.len(),
+                        total_chunks
+                    );
+                    for (repo,count) in repos {
+                        println!("  - {repo} ({count} chunks)");
+                    }
                 }
             }
         }
@@ -144,6 +383,22 @@ async fn main() -> Result<()> {
             engine.forget(id)?;
             println!("Deleted playbook #{id}");
         }
+
+          Commands::ForgetRepo { repo } => {
+            let env_user = std::env::var("GITHUB_USERNAME").ok();
+            let (owner, repo_name) =
+                remember_code::github::parse_repo_slug(&repo, env_user.as_deref())?;
+            let slug = format!("{owner}/{repo_name}");
+            let prefix = format!("[Code] {slug}:");
+            let removed = engine.forget_by_prefix(&prefix)?;
+            if removed == 0 {
+                println!("No indexed code chunks found for {slug}.");
+            } else {
+                println!("Removed {removed} code chunks for {slug}.");
+            }
+        }
     }
+
+  
     Ok(())
 }

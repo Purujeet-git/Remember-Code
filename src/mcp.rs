@@ -9,6 +9,11 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 const HIT_THRESHOLD: f64 = 1.15;
 
+#[derive(Debug,Deserialize)]
+struct ForgetRepoArgs {
+    repo:String,
+}
+
 #[derive(Debug, Deserialize)]
 struct JsonRpcRequest {
     #[allow(dead_code)]
@@ -19,10 +24,12 @@ struct JsonRpcRequest {
     params: Value,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug,Deserialize)]
 struct RecallArgs {
-    query: String,
+    query:String,
     top_k: Option<usize>,
+    /// Optional repository filter (e.g. "owner/repo" or "repo") to restrict recall to one codebase
+    repo:Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -46,13 +53,43 @@ struct UpdatePlaybookArgs {
     gotchas: Vec<String>,
 }
 
+#[derive(Debug,Deserialize)]
+struct IndexGithubRepoCodeArgs{
+    repo:String,
+    #[serde(default)]
+    confirm:bool,
+    ///Optional cap:Automatically skip repo if source files exceed this number  (e.g. 250)
+    #[serde(default)]
+    max_files: Option<usize>,
+}
+
 #[derive(Debug, Deserialize)]
 struct ForgetArgs {
     id: i64,
 }
 
+
+
+#[derive(Debug,Deserialize)]
+struct SaveGithubConfigArgs {
+    username:String,
+    token: Option<String>,
+}
+
+#[derive(Debug,Deserialize)]
+struct ListGithubReposArgs {
+    username: Option<String>,
+}
+
+#[derive(Debug,Deserialize)]
+struct InspectGithubRepoArgs {
+    /// Repository slug like "owner/repo", repo name (if GITHUB_USERNAME is set), or GitHub URL
+    repo:String,
+}
+
 pub async fn run() -> Result<()> {
     let db_path = crate::config::db_path()?;
+    crate::config::load_env();
     let state: Arc<Mutex<Option<MemoryEngine>>> = Arc::new(Mutex::new(None));
 
     let stdin = BufReader::new(tokio::io::stdin());
@@ -169,9 +206,29 @@ async fn handle_tool_call(
                 Err(e) => return tool_error(format!("Invalid arguments: {e}")),
             };
             let top_k = parsed.top_k.unwrap_or(3).clamp(1, 10);
+            let repo_filter = parsed 
+                .repo
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_lowercase());
+
+            let fetch_k = if repo_filter.is_some() {
+                (top_k * 10).min(80)
+            }else{
+                top_k
+            };
 
             match with_engine(state, db_path, move |engine| {
-                engine.recall(&parsed.query, top_k)
+                let mut matches = engine.recall(&parsed.query,fetch_k)?;
+                if let Some(ref rf) = repo_filter {
+                    matches.retain(|m| {
+                        m.playbook.title.to_lowercase().contains(rf)
+                            || m.playbook.stack.to_lowercase().contains(rf)
+                    });
+                    matches.truncate(top_k);
+                }
+                Ok(matches)
             })
             .await
             {
@@ -214,6 +271,7 @@ async fn handle_tool_call(
             }
         }
 
+
         "save_playbook" => {
             let parsed: SavePlaybookArgs = match serde_json::from_value(args) {
                 Ok(a) => a,
@@ -233,6 +291,102 @@ async fn handle_tool_call(
             match with_engine(state, db_path, move |engine| engine.save_playbook(&pb)).await {
                 Ok(id) => tool_ok(format!("Saved Playbook #{id}: \"{title}\"")),
                 Err(e) => tool_error(format!("Failed to save playbook: {e}")),
+            }
+        }
+
+        "index_github_repo_code" => {
+            crate::config::load_env();
+            let parsed: IndexGithubRepoCodeArgs = match serde_json::from_value(args) {
+                Ok(a) => a,
+                Err(e) => return tool_error(format!("Invalid arguments: {e}")),
+            };
+
+            let env_user = std::env::var("GITHUB_USERNAME").ok();
+            let env_token = std::env::var("GITHUB_TOKEN").ok();
+
+            let (owner,repo_name) = 
+                match crate::github::parse_repo_slug(&parsed.repo, env_user.as_deref()){
+                    Ok(pair) => pair,
+                    Err(e) => return tool_error(e.to_string()),
+                };
+
+
+            let preview = 
+                match crate::github::preview_repo_code(&owner, &repo_name, env_token.as_deref()).await {
+                    Ok(p) => p,
+                    Err(e) => return tool_error(format!("Failed to scan repo: {e}")), 
+                };
+
+            if preview.file_paths.is_empty() {
+                return tool_ok(format!(
+                    "No indexable source files found in {owner}/{repo_name}. Warnings {:?}",
+                    preview.warnings
+                ));
+            }
+
+            if let Some(limit) = parsed.max_files {
+                if preview.file_paths.len() > limit {
+                    return tool_ok(format!(
+                        "SKIPPED `{}`: repository has {} source files, which exceeds max_files ({limit}).",
+                        preview.repo.full_name,
+                        preview.file_paths.len()
+                    ));
+                }
+            }
+
+            if !parsed.confirm {
+                let mut msg = format!(
+                    "WARNING: Full-codebase vector indexing for `{}` will take time.\n\
+                     - Source files to fetch: {}\n\
+                     - Estimated vector chunks: ~{}\n\
+                     - Estimated duration: ~{} seconds\n\n\
+                     Warnings & Scenarios:\n",
+                    preview.repo.full_name,
+                    preview.file_paths.len(),
+                    preview.estimated_chunks,
+                    preview.estimated_seconds
+                );
+
+                for w in &preview.warnings {
+                    msg.push_str(&format!("- {w}\n"));
+                }
+                msg.push_str(
+                    "\nAsk the user to confirm they want to proceed despite the time required, then call `index_github_repo_code` again with `confirm:true`.",
+                );
+                return tool_ok(msg);
+            }
+
+            let repo_slug = preview.repo.full_name.clone();
+            let result = 
+                match crate::github::fetch_all_repo_playbooks(&preview, env_token.as_deref()).await {
+                    Ok(r) => r,
+                    Err(e) => return tool_error(format!("Failed fetching files: {e}")),
+                };
+
+            let prefix = format!("[Code] {repo_slug}");
+            let playbooks = result.playbooks;
+            let files_indexed = result.files_indexed;
+            let files_skipped = result.files_skipped;
+            let rate_limited = result.rate_limited;
+
+            match with_engine(state, db_path, move |engine| {
+                let removed = engine.forget_by_prefix(&prefix)?;
+                let saved = engine.save_playbooks_batch(&playbooks)?;
+                Ok((removed,saved))
+            }) 
+            .await
+            {
+                Ok((removed,saved)) => {
+                    let rl_note = if rate_limited {
+                        " (stopped early due to Github API rate limit: partial progress saved)"
+                    }else{
+                        ""
+                    };
+                    tool_ok(format!(
+                        "Indexed {saved} code vectors across {files_indexed} files from `{repo_slug}` (replaced {removed} old chunks,skipped {files_skipped}){rl_note}. "
+                    ))
+                }
+                Err(e) => tool_error(format!("Failed saving code vectors: {e}")),
             }
         }
 
@@ -267,26 +421,51 @@ async fn handle_tool_call(
         }
 
         "list_playbooks" => {
-            match with_engine(state, db_path, |engine| engine.list()).await {
-                Ok(list) if list.is_empty() => tool_ok("No playbooks saved yet."),
-                Ok(list) => {
+            match with_engine(state, db_path, |engine| {
+                let curated = engine.list_curated()?;
+                let repos = engine.list_indexed_repos()?;
+                Ok((curated, repos))
+            })
+            .await
+            {
+                Ok((curated, repos)) if curated.is_empty() && repos.is_empty() => {
+                    tool_ok("No playbooks or indexed repositories saved yet.")
+                }
+                Ok((curated, repos)) => {
                     let mut out = String::new();
-                    for pb in list {
-                        out.push_str(&format!(
-                            "- [#{}] **{}** ({}) — used {}x: {}\n",
-                            pb.id.unwrap_or(0),
-                            pb.title,
-                            pb.stack,
-                            pb.usage_count,
-                            pb.summary
-                        ));
+
+                    if !curated.is_empty() {
+                        out.push_str("### Curated Playbooks\n");
+                        for pb in curated {
+                            out.push_str(&format!(
+                                "- [#{}] **{}** ({}) — used {}x: {}\n",
+                                pb.id.unwrap_or(0),
+                                pb.title,
+                                pb.stack,
+                                pb.usage_count,
+                                pb.summary
+                            ));
+                        }
+                        out.push('\n');
                     }
+
+                    if !repos.is_empty() {
+                        let total_chunks: usize = repos.iter().map(|(_, c)| *c).sum();
+                        out.push_str(&format!(
+                            "### Indexed GitHub Repositories ({} repos, {} code vectors)\n",
+                            repos.len(),
+                            total_chunks
+                        ));
+                        for (repo, count) in repos {
+                            out.push_str(&format!("- **{repo}** — {count} chunks\n"));
+                        }
+                    }
+
                     tool_ok(out)
                 }
                 Err(e) => tool_error(format!("Failed to list playbooks: {e}")),
             }
         }
-
         "forget_playbook" => {
             let parsed: ForgetArgs = match serde_json::from_value(args) {
                 Ok(a) => a,
@@ -297,6 +476,119 @@ async fn handle_tool_call(
             match with_engine(state, db_path, move |engine| engine.forget(id)).await {
                 Ok(()) => tool_ok(format!("Deleted Playbook #{id}")),
                 Err(e) => tool_error(format!("Failed to delete playbook: {e}")),
+            }
+        }
+
+
+        "forget_github_repo" => {
+            crate::config::load_env();
+            let parsed: ForgetRepoArgs = match serde_json::from_value(args) {
+                Ok(a) => a,
+                Err(e) => return tool_error(format!("Invalid arguments: {e}")),
+            };
+
+            let env_user = std::env::var("GITHUB_USERNAME").ok();
+            let (owner,repo_name) =
+                match crate::github::parse_repo_slug(&parsed.repo, env_user.as_deref()) {
+                    Ok(pair) => pair,
+                    Err(e) => return tool_error(e.to_string()),
+                };
+
+            let slug = format!("{owner}/{repo_name}");
+            let prefix = format!("[Code] {slug}:");
+
+            match with_engine(state, db_path, move |engine| engine.forget_by_prefix(&prefix)).await {
+                Ok(0) => tool_ok(format!("No indexed code chunks found for `{slug}`.")),
+                Ok(removed) =>  {
+                    tool_ok(format!("Removed {removed} indexed code chunks for `{slug}`."))
+                }
+                Err(e) => tool_error(format!("Failed to remove repo chunks: {e}")),
+            }
+        }
+        
+
+        "save_github_config" => {
+            let parsed: SaveGithubConfigArgs = match serde_json::from_value(args) {
+                Ok(a) => a,
+                Err(e) => return tool_error(format!("Invalid arguments : {e}")),
+            };
+
+            let token_str = parsed.token.as_deref().unwrap_or("");
+            match crate::config::upsert_env_vars(&[
+                ("GITHUB_USERNAME",parsed.username.trim()),
+                ("GITHUB_TOKEN",token_str),
+            ]) {
+                Ok(_) => tool_ok(format!(
+                    "Saved Github username '{}' to ~/.remember_code/.env.",
+                    parsed.username.trim()
+                )),
+                Err(e) => tool_error(format!("Failed to save Github config : {e}")),
+            }
+        }
+
+        "list_github_repos" => {
+            crate::config::load_env();
+            let parsed: ListGithubReposArgs = serde_json::from_value(args)
+                .unwrap_or(ListGithubReposArgs { username: None });
+            let env_user = std::env::var("GITHUB_USERNAME").ok();
+            let env_token = std::env::var("GITHUB_TOKEN").ok();
+            let target_user = parsed.username.or(env_user);
+
+
+            match crate::github::list_repos(target_user.as_deref(), env_token.as_deref()).await {
+                Ok(repos) if repos.is_empty() => {
+                    tool_ok("No repositories found for that Github Account.")
+                }
+
+                Ok(repos) => {
+                    let mut out = String::from(
+                        "Available Github Repositories (ask the user which ones they want to use as reference playbooks):\n\n",
+                    );
+                    for(idx, r) in repos.iter().enumerate() {
+                        let lang = r.language.as_deref().unwrap_or("Unknown");
+                        let desc = r.description.as_deref().unwrap_or("No description");
+                        let vis = if r.private{"private"} else {"public"};
+                        out.push_str(&format!(
+                            "{}. **{}** (`{}`| {}) - {}\n",
+                            idx + 1,
+                            r.full_name,
+                            lang,
+                            vis,
+                            desc
+                        ));
+                    }
+                    tool_ok(out)
+                }
+                Err(e) => tool_error(format!(
+                    "Could not list Github repos: {e}. Ask the user for their Github username (and optional Personal Access Token) and call `save_github_config` first."
+                )),
+            }
+        }
+
+        "inspect_github_repo" => {
+            crate::config::load_env();
+            let parsed: InspectGithubRepoArgs = match serde_json::from_value(args) {
+                Ok(a) => a,
+                Err(e) => return tool_error(format!("Invalid arguments: {e}")),
+            };
+            let env_user = std::env::var("GITHUB_USERNAME").ok();
+            let env_token = std::env::var("GITHUB_TOKEN").ok();
+
+            let(owner,repo_name) =
+                match crate::github::parse_repo_slug(&parsed.repo,env_user.as_deref()){
+                    Ok(pair) => pair,
+                    Err(e) => return tool_error(e.to_string()),
+                };
+            
+            match crate::github::fetch_repo_digest(&owner,&repo_name,env_token.as_deref()).await {
+                Ok(digest) => {
+                    let mut out = digest.format_for_prompt();
+                    out.push_str(
+                        "\n\nINSTRUCTION: Extract 1 to 3 focused, reusable, architectural/pattern playbooks from this reference repository and call `save_playbook` for each one so they are indexed in vector memory.",
+                    );
+                    tool_ok(out)
+                }
+                Err(e) => tool_error(format!("Failed to inspect Github repo: {e}")),
             }
         }
 
@@ -319,6 +611,10 @@ fn tool_definitions() -> Value {
                     "top_k": {
                         "type": "integer",
                         "description": "Number of closest playbooks to return (1-10, default 3)."
+                    },
+                    "repo": {
+                        "type": "string",
+                        "description": "Optional repository name or 'owner/repo' filter to scope recall strictly to a specific company or reference codebase."
                     }
                 },
                 "required": ["query"]
@@ -379,6 +675,83 @@ fn tool_definitions() -> Value {
                     "id": { "type": "integer", "description": "Playbook ID to delete" }
                 },
                 "required": ["id"]
+            }
+        },
+        {
+            "name":"forget_github_repo",
+            "description":"Remove all raw-code vector chunks indexed from a specific Github repository.",
+            "inputSchema": {
+                "type":"object",
+                "properties":{
+                    "repo":{
+                        "type":"string",
+                        "description":"Repository in 'owner/repo' format or repo name if GITHUB_USERNAME is set"
+                    }
+                },
+                "required":["repo"]
+            }
+        },
+        {
+            "name": "save_github_config",
+            "description": "Save the user's GitHub username and optional Personal Access Token so remember-code can list and import reference repositories.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "username": {
+                        "type": "string",
+                        "description": "GitHub username (e.g. 'Purujeet-git')"
+                    },
+                    "token": {
+                        "type": "string",
+                        "description": "Optional GitHub Personal Access Token (required only for private repositories)"
+                    }
+                },
+                "required": ["username"]
+            }
+        },
+        {
+            "name": "list_github_repos",
+            "description": "List the user's GitHub repositories so they can choose which products/projects to use as references for development.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "username": {
+                        "type": "string",
+                        "description": "Optional GitHub username override (defaults to saved GITHUB_USERNAME)"
+                    }
+                }
+            }
+        },
+        {
+            "name": "index_github_repo_code",
+            "description": "Index ALL source code files of a GitHub repository directly into sqlite-vec as searchable code chunks (no LLM distillation). Always call with confirm=false first to preview file counts/warnings and warn the user that it will take time.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "repo": {
+                        "type": "string",
+                        "description": "Repository in 'owner/repo' format or repo name if GITHUB_USERNAME is set"
+                    },
+                    "confirm": {
+                        "type": "boolean",
+                        "description": "Set to false (default) to scan and warn the user about time/rate-limits; set to true only after user confirms."
+                    }
+                },
+                "required": ["repo"]
+            }
+        },
+        {
+            "name": "inspect_github_repo",
+            "description": "Fetch a GitHub repository's directory tree, README, dependency manifests, and key source files so reusable patterns can be saved via save_playbook.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "repo": {
+                        "type": "string",
+                        "description": "Repository in 'owner/repo' format, full GitHub URL, or repo name if GITHUB_USERNAME is configured"
+                    }
+                },
+                "required": ["repo"]
             }
         }
     ])

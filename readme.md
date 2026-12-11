@@ -1,27 +1,29 @@
 # remember-code
 
-A local-first, system-wide AI coding assistant and **Model Context Protocol (MCP)** memory server written in Rust with **procedural memory**.
+A local-first, system-wide AI coding assistant and **Model Context Protocol (MCP)** memory server written in Rust with **procedural memory** and **GitHub repository indexing**.
 
-Instead of starting from scratch on every prompt, `remember-code` distills your working solutions into compact, vector-indexed **Playbooks** stored locally on your machine. Whether you are working in your terminal or inside **Google Antigravity**, it recalls your proven patterns, adapts them to your current files, and evolves playbooks over time.
+Instead of starting from scratch on every prompt, `remember-code` distills your working solutions—and your existing GitHub projects—into compact, vector-indexed **Playbooks** and searchable code chunks stored locally on your machine. Whether you are working in your terminal or inside **Google Antigravity**, it recalls your proven patterns, adapts them to your current files, and evolves playbooks over time.
 
 ---
 
 ## Why `remember-code`?
 
-Standard AI coding assistants are stateless—you end up re-explaining your preferred architecture, auth patterns, and security gotchas in every new repo. `remember-code` builds a private, evolving engineering memory bank that lives globally in `~/.remember_code/` and gets faster and sharper the more you use it.
+Standard AI coding assistants are stateless—you end up re-explaining your preferred architecture, auth patterns, internal company conventions, and security gotchas in every new repo. `remember-code` builds a private, evolving engineering memory bank that lives globally in `~/.remember_code/` and becomes more useful the more you build with it.
 
 ---
 
 ## Features
 
-- **Google Antigravity Integration (MCP over `stdio`):** Exposes your playbook memory directly to Antigravity so its agents automatically recall proven templates before writing code and save or evolve playbooks after solving bugs—with zero external LLM API key required in MCP mode.
-- **Local Vector Recall:** Uses `fastembed` (local ONNX `AllMiniLML6V2` embeddings) and SQLite (`rusqlite` + `sqlite-vec`) to match prompts against your saved playbooks with zero cloud vector DB required.
+- **Google Antigravity Integration (MCP over `stdio`):** Exposes your playbook and repository memory directly to Antigravity so its agents can recall proven templates before writing code, import reference GitHub repos, and save or evolve playbooks after solving bugs—with no external LLM API key required in MCP mode.
+- **GitHub Reference Integration (Two Indexing Modes):**
+  - **Distilled Playbooks:** Fetches a repository's directory tree, `README`, manifests, and core source files to extract 1–3 compact architectural playbooks per repo.
+  - **Direct-to-Vector Full Codebase:** Splits eligible source files into overlapping line-bounded chunks (~1,200 chars) and batch-embeds them locally with zero LLM token usage—ideal for company or primary codebases whose conventions you want followed closely.
+- **Large-Repo & Rate-Limit Safeguards:** Pre-scans GitHub trees to estimate file counts, vector chunks, duration, and `x-ratelimit-remaining`, automatically skips binaries/lockfiles/minified files and files over 100 KB, and prompts before indexing large repositories (>250 source files).
+- **Repository-Scoped & Global Vector Recall:** Uses `fastembed` (local ONNX `AllMiniLML6V2` embeddings) and SQLite (`rusqlite` + `sqlite-vec`) to search across all saved knowledge or scope recall strictly to a specific repository (`repo` filter).
 - **Playbook Evolution:** Running `save` (or `update_playbook` in Antigravity) after a memory hit updates and refines the existing playbook—merging new gotchas and incrementing usage count—instead of creating duplicates.
-- **Concise Fast-Path:** On a memory hit, the LLM skips boilerplate tutorials and adapts your proven template directly.
-- **Real-Time Streaming:** Streams CLI responses token-by-token over Server-Sent Events (SSE).
+- **Concise Fast-Path & Real-Time Streaming:** On a memory hit, the CLI skips boilerplate tutorials, adapts your proven template directly, and streams responses token-by-token over Server-Sent Events (SSE).
 - **Safe File Editing & Creation:** Parses `<file path="...">` blocks, blocks path traversal (`../`), previews `[CREATE]` / `[UPDATE]` diffs, and writes to disk only after `[y/N]` confirmation.
-- **System-Wide Memory:** Stores your database, cached ONNX model, session state, and config in `~/.remember_code/` so playbooks learned in one repo are immediately available everywhere.
-- **Provider Agnostic:** Built-in interactive setup wizard for **Groq**, **OpenAI**, **Google Gemini**, **Local Ollama**, or any custom OpenAI-compatible endpoint.
+- **System-Wide Memory & Provider Agnostic:** Stores your database, cached ONNX model, session state, and credentials in `~/.remember_code/` with an interactive setup wizard for **Groq**, **OpenAI**, **Google Gemini**, **Local Ollama**, or any OpenAI-compatible endpoint.
 
 ---
 
@@ -33,7 +35,7 @@ Standard AI coding assistants are stateless—you end up re-explaining your pref
 | **Vector & Metadata Store** | SQLite (`rusqlite`) + `sqlite-vec` |
 | **Local Embeddings** | `fastembed` (`AllMiniLML6V2` via ONNX Runtime) |
 | **MCP Transport** | JSON-RPC 2.0 over `stdio` (`tokio::io`) |
-| **LLM Streaming** | `reqwest` + `futures-util` (SSE) |
+| **GitHub & LLM Client** | `reqwest` (GitHub REST API v3 & SSE streaming) |
 | **CLI & Config** | `clap`, `dirs`, `dotenvy` |
 
 ---
@@ -60,14 +62,15 @@ This installs the `remember-code` binary into your Cargo `PATH` so you can run i
 
 ## Google Antigravity Setup (MCP Server)
 
-`remember-code mcp` runs a local `stdio` MCP server that shares `~/.remember_code/memory.db` with the CLI. In MCP mode, Antigravity acts as the LLM, so you do not need to run `remember-code config` first.
+`remember-code mcp` runs a local `stdio` MCP server that shares `~/.remember_code/memory.db` with the CLI. In MCP mode, Antigravity acts as the LLM, so you do not need to configure an external LLM API key first.
 
 ### 1. Register the MCP Server in Antigravity
 
-Open Antigravity and go to:
-**Agent Panel (`...`) → MCP Servers → Manage MCP Servers → View raw config** (`~/.gemini/config/mcp_config.json`)
+Open Antigravity and navigate to:
+- **Editor View:** **Agent Panel (`...`) → MCP Servers → Manage MCP Servers → View raw config** (or press `Ctrl+Shift+P` / `Cmd+Shift+P` and run **MCP: Manage MCP Servers**)
+- **Agent Manager View:** **Customizations → Installed → MCP Servers**
 
-Add `remember-code` to `mcpServers`:
+Add `remember-code` to `~/.gemini/config/mcp_config.json`:
 
 ```json
 {
@@ -92,29 +95,41 @@ Add `remember-code` to `mcpServers`:
 > }
 > ```
 
-Save `mcp_config.json` and click **Refresh** in **Manage MCP Servers**. `remember-code` will connect with 5 available tools.
+Save `mcp_config.json` and click **Refresh** in **Manage MCP Servers**. `remember-code` will connect with 11 available tools.
 
-### 2. Enable Automatic Recall with a Global Rule (`GEMINI.md`)
+### 2. Enable Automatic Recall & GitHub Onboarding (`GEMINI.md`)
 
 1. In Antigravity, open **Agent Panel (`...`) → Customizations → Rules → `+ Global`** (opens `~/.gemini/GEMINI.md`).
-2. Paste the following rule and save:
+2. Paste the following rules and save:
 
 ```markdown
 ## Procedural Memory (`remember-code`)
 - Before implementing a non-trivial feature, boilerplate setup, or debugging a recurring error, call `recall_playbooks` with the task and tech stack.
 - If a returned playbook has a STRONG HIT (`distance < 1.15`), follow its `template_code` and respect all listed `gotchas`.
 - After solving a tricky bug or establishing a reusable pattern, either call `update_playbook` (if an existing playbook was used and improved) or offer to call `save_playbook` with a compact template (<40 lines) and concrete gotchas.
+- **Company / Project-Scoped Recall:** When working inside a repository that was indexed into `remember-code` (or when the user asks to follow only a specific repo's conventions), pass the `repo` filter to `recall_playbooks`.
+- **GitHub Reference Onboarding:** When the user asks to connect GitHub or import reference projects:
+  1. Call `list_github_repos`. If no GitHub username is configured, ask the user for their GitHub username (and optional Personal Access Token for private repos) and save it with `save_github_config`.
+  2. Present the repository list and ask which projects/products they want to use as references.
+  3. For compact architectural summaries, call `inspect_github_repo` and save 1–3 playbooks via `save_playbook`.
+  4. For full-code vector indexing, call `index_github_repo_code` with `confirm: false` first. Present the file count, chunk count, estimated time, and context-size impact—noting that large repositories (>250 files) can still be included if they are company or primary codebases whose patterns should be followed closely—and ask the user to confirm (`confirm: true`), distill instead, or skip.
 ```
 
 ### 3. Available MCP Tools
 
 | Tool | Parameters | Purpose |
 | :--- | :--- | :--- |
-| `recall_playbooks` | `query`, `top_k?` (1–10, default 3) | Vector-searches saved playbooks and marks matches under `distance < 1.15` as `STRONG HIT`. |
+| `recall_playbooks` | `query`, `top_k?` (1–10, default 3), `repo?` | Vector-searches saved playbooks and code chunks (optionally scoped to `repo`), marking matches under `distance < 1.15` as `STRONG HIT`. |
 | `save_playbook` | `title`, `stack`, `summary`, `template_code`, `gotchas?` | Embeds and stores a new reusable playbook in `~/.remember_code/memory.db`. |
 | `update_playbook` | `id`, `title`, `stack`, `summary`, `template_code`, `gotchas?` | Evolves an existing playbook, merges new gotchas, re-embeds, and increments `usage_count`. |
-| `list_playbooks` | *(none)* | Lists all saved playbooks ordered by `usage_count` and recency. |
+| `list_playbooks` | *(none)* | Lists curated playbooks individually and summarizes indexed GitHub repositories by chunk count. |
 | `forget_playbook` | `id` | Deletes a playbook and its vector entry by numeric ID. |
+| `save_github_config` | `username`, `token?` | Saves `GITHUB_USERNAME` and optional `GITHUB_TOKEN` to `~/.remember_code/.env`. |
+| `list_github_repos` | `username?` | Lists repositories for the configured or specified GitHub user. |
+| `inspect_github_repo` | `repo` | Fetches directory tree, `README`, manifests, and core source files for distilling 1–3 playbooks. |
+| `index_github_repo_code` | `repo`, `confirm?` (default `false`) | Previews file/chunk counts and rate limits (`confirm: false`), or batch-embeds all eligible source files directly into `sqlite-vec` (`confirm: true`). |
+| `forget_github_repo` | `repo` | Removes all indexed raw-code vector chunks for a specific GitHub repository. |
+| `forget_all_code` | *(none)* | Removes all indexed raw-code chunks across all GitHub repositories while keeping curated playbooks. |
 
 ### 4. Verify the MCP Server from the Terminal (Optional)
 
@@ -138,10 +153,33 @@ printf '%s\n' \
 
 ---
 
+## GitHub Reference Integration
+
+You can import reference repositories either interactively from Antigravity or directly from your terminal:
+
+```bash
+# Interactive GitHub setup, repo selection, and mode choice (Distilled vs. Direct-to-Vector)
+remember-code github
+
+# Import specific repositories as distilled playbooks
+remember-code github -r owner/repo1 -r owner/repo2
+
+# Embed all eligible source code files directly into vector memory (0 LLM tokens)
+remember-code github -r owner/repo1 --raw
+```
+
+### How Direct-to-Vector Indexing Works
+- **Smart Filtering:** Automatically ignores `node_modules/`, `target/`, `.git/`, `.next/`, `dist/`, lockfiles, binary assets, minified bundles, and files larger than 100 KB.
+- **Line-Aware Chunking:** Splits source files into ~1,200-character chunks with 4-line overlap so every part of a file fits within `AllMiniLML6V2`'s token window.
+- **Large Repository Prompt (>250 files):** Flags large repos with estimated time and context-size impact so you can choose whether to index the entire codebase (recommended for primary or company repos), distill 1–3 compact playbooks instead, or skip it.
+- **Idempotent Re-Indexing:** Re-indexing an updated repository automatically replaces its previous `[Code] owner/repo:` vectors without creating duplicates.
+
+---
+
 ## Standalone CLI Quickstart
 
 ### 1. First-Run Setup
-Run `remember-code config` (or any CLI command) to configure your AI provider, model, and API key in `~/.remember_code/.env`:
+Run `remember-code config` (or any CLI command) to configure your AI provider, model, and API key—and optionally connect GitHub—in `~/.remember_code/.env`:
 
 ```bash
 remember-code config
@@ -173,11 +211,20 @@ remember-code save
 ### 4. Manage Your Memory Bank
 
 ```bash
-# List all saved playbooks
+# List curated playbooks and grouped GitHub repository vector counts
 remember-code list
 
-# Remove a playbook by ID
+# Connect GitHub and import reference repositories
+remember-code github
+
+# Remove a curated playbook by ID
 remember-code forget <id>
+
+# Remove all raw-code vectors for a specific GitHub repository
+remember-code forget-repo <owner/repo>
+
+# Remove all raw-code vectors across all GitHub repositories (keeps curated playbooks)
+remember-code forget-all-code
 
 # Start the stdio MCP server (used by Antigravity & MCP clients)
 remember-code mcp
@@ -191,8 +238,8 @@ All global state is isolated in your home directory so your project repos stay c
 
 ```text
 ~/.remember_code/
-├── .env               # LLM provider, base URL, model, and API key (CLI mode)
-├── memory.db          # System-wide SQLite + sqlite-vec playbook database
+├── .env               # LLM provider credentials and GITHUB_USERNAME / GITHUB_TOKEN
+├── memory.db          # System-wide SQLite + sqlite-vec playbook & code vector database
 ├── last_session.json  # Cached last `ask` session for `save`
 └── models/            # Local ONNX embedding model cache (downloaded once)
 ```
@@ -202,6 +249,8 @@ All global state is isolated in your home directory so your project repos stay c
 ## Troubleshooting
 
 - **First Antigravity tool call is slow or times out:** `fastembed` initializes lazily on the first tool call and may still be downloading `AllMiniLML6V2`. Run `remember-code list` once in your terminal to cache `~/.remember_code/models`, then retry.
+- **GitHub API rate limit reached during `--raw` indexing:** Unauthenticated GitHub requests are capped at 60/hour. Add a Personal Access Token via `remember-code config` or `remember-code github` (or `save_github_config` in Antigravity) to raise the limit to 5,000 requests/hour.
+- **Very large repository times out inside Antigravity:** MCP clients enforce per-tool-call timeouts. For repositories with 500+ source files, run `remember-code github -r owner/repo --raw` in your terminal—both share `~/.remember_code/memory.db`.
 - **Antigravity skips `recall_playbooks`:** Confirm your global rule is enabled under **Agent Panel (`...`) → Customizations → Rules**, and start a fresh chat session so the rule loads.
 - **`remember-code` not found when spawned by Antigravity:** Restart Antigravity after `cargo install --path .` or set `"command"` to the full executable path in `mcp_config.json`.
 
@@ -209,12 +258,13 @@ All global state is isolated in your home directory so your project repos stay c
 
 ## Roadmap & Future Vision
 
-`remember-code` is evolving into a comprehensive procedural memory layer for modern AI-assisted development:
+`remember-code` continues to evolve as a local procedural memory layer for AI-assisted development:
 
-- [ ] **GitHub Repository Integration:** Connect directly to GitHub repositories to index repo structure, commit history, and architectural conventions—automatically grounding generated code and playbooks in real repository context.
-- [ ] **Auto-Increment `usage_count` on Strong Recall Hits:** Automatically increment `usage_count` whenever `recall` returns a match below `HIT_THRESHOLD` (`distance < 1.15`) so `list` ranks playbooks by actual usage, not just edits.
-- [ ] **Stack & Tag Filtering in `recall_playbooks`:** Add an optional `stack` parameter (e.g., `"rust"`, `"nextjs"`) to scope semantic search results as playbook libraries grow.
-- [ ] **Auto-Scanning Project Context:** Automatically detect `package.json`, `Cargo.toml`, `pyproject.toml`, and directory trees so you don't need to pass `-f` flags manually.
+- [x] **Google Antigravity MCP Integration:** Bidirectional `stdio` MCP server with automatic recall, playbook saving, and playbook evolution.
+- [x] **GitHub Repository Integration:** Interactive repo selection, distilled architectural playbooks, direct-to-vector full-codebase indexing, and `repo`-scoped recall.
+- [ ] **Auto-Increment `usage_count` on Strong Recall Hits:** Automatically increment `usage_count` whenever `recall` returns a match below `HIT_THRESHOLD` (`distance < 1.15`) so `list` ranks playbooks by actual reuse, not just manual updates.
+- [ ] **Stack & Tag Filtering in `recall_playbooks`:** Add an optional `stack` parameter (e.g., `"rust"`, `"nextjs"`) alongside `repo` to scope semantic search results as playbook libraries grow.
+- [ ] **Auto-Scanning Local Project Context:** Automatically detect `package.json`, `Cargo.toml`, `pyproject.toml`, and directory trees so you don't need to pass `-f` flags manually.
 - [ ] **Team Playbook Sharing:** Export and import portable `.json` playbook packs (with optional sync) so engineering teams can share a unified, evolving memory bank.
 - [ ] **Codebase Hygiene & MCP Integration Tests:** Clean up remaining unused imports/constants (`cargo fix --lib -p remember-code` and `src/main.rs`) and add automated JSON-RPC tests for `remember-code mcp`.
 

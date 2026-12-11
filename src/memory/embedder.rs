@@ -31,4 +31,12 @@ impl Embedder {
             .pop()
             .ok_or_else(|| anyhow!("Failed to generate embedding"))
     }
+
+    pub fn embed_batch(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
+        if texts.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(self.model.embed(texts.to_vec(), Some(32))?)
+    }
+
 }
