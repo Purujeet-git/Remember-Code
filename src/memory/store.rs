@@ -210,6 +210,26 @@ impl VectorStore {
         Ok(list)
     }
 
+    pub fn increment_usage(&mut self, ids: &[i64]) -> Result<()> {
+        if ids.is_empty() {
+            return  Ok(());
+        }
+
+        let tx = self.conn.transaction()?;
+
+        {
+            let mut stmt = tx.prepare(
+                "UPDATE playbooks SET usage_count = usage_count + 1 WHERE id = ?1",
+            )?;
+            for id in ids {
+                stmt.execute(params![id])?;
+            }
+        }
+
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn list_indexed_repos(&self) -> Result<Vec<(String,usize)>> {
         let mut stmt = self
             .conn

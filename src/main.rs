@@ -6,8 +6,7 @@ use remember_code::agent::llm::LlmClient;
 use remember_code::cli::{Cli, Commands};
 use remember_code::memory::MemoryEngine;
 use std::fs;
-
-const HIT_THRESHOLD: f64 = 1.15;
+use remember_code::memory::HIT_THRESHOLD;
 
 async fn run_github_import(
     engine: &mut MemoryEngine,
@@ -239,23 +238,54 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
+    if let Commands::Scan {path}  = cli.command {
+        let ctx = match path {
+            Some(p) => remember_code::context::scan_directory(std::path::Path::new(&p))?,
+            None => remember_code::context::scan_current_dir()?,
+        };
+
+        if ctx.is_empty() {
+            println!("No project context detected (empty or root/home directory).");
+        }else {
+            println!("[Project Context] {}\n",ctx.summary_line());
+            println!("{}",ctx.format_for_prompt());
+        }
+        return Ok(());
+    }
+
     remember_code::config::ensure_configured()?;
+
+
 
     let db_path = remember_code::config::db_path()?;
     let mut engine = MemoryEngine::open(db_path)?;
 
     match cli.command {
-        Commands::Config | Commands::Mcp => unreachable!(),
+        Commands::Config | Commands::Mcp | Commands::Scan { .. }=> unreachable!(),
         Commands::Github { user, repos, raw } => {
             run_github_import(&mut engine, user, repos, raw).await?;
         }
+        
         Commands::ForgetAllCode => {
             let removed = engine.forget_by_prefix("[Code] ")?;
             println!("Removed {removed} raw-code chunks across all repositories.");
         }
-        Commands::Ask { prompt, files } => {
-            let matches = engine.recall(&prompt, 1)?;
+        Commands::Ask { prompt, files , stack, repo, no_scan} => {
+            let project_context = if no_scan{
+                String::new()
+            }else {
+                let ctx = remember_code::context::scan_current_dir()?;
+                if !ctx.is_empty() {
+                    println!("[Project Context] {}",ctx.summary_line());
+                }
+                ctx.format_for_prompt()
+            };
+
+            let filter = remember_code::memory::RecallFilter{repo,stack};
+
+            let matches = engine.recall_filtered(&prompt,1, &filter)?;
             let llm = LlmClient::from_env();
+            
 
             let file_format_rule = "\n\nFILE OUTPUT FORMAT:\n\
                 When creating or editing files, wrap each complete file in exact XML tags:\n\
@@ -266,9 +296,12 @@ async fn main() -> Result<()> {
 
             let (mut system_prompt, matched_id) = match matches.first() {
                 Some(m) if m.distance < HIT_THRESHOLD => {
+                    if let Some(id) = m.playbook.id {
+                        engine.increment_usage(&[id])?;
+                    }
                     println!(
                         "[Memory Hit: \"{}\" (used {}x) | distance: {:.4}]\n",
-                        m.playbook.title, m.playbook.usage_count, m.distance
+                        m.playbook.title, m.playbook.usage_count+1, m.distance
                     );
                     let sys = format!(
                         "You are an expert coding assistant. Adapt this proven playbook directly to the user's request.\n\
@@ -302,7 +335,12 @@ async fn main() -> Result<()> {
 
             system_prompt.push_str(file_format_rule);
 
-            let mut full_prompt = prompt.clone();
+            let mut full_prompt = if project_context.is_empty() {
+                prompt.clone()
+            }else{
+                format!("{project_context}\n\nTask:\n{prompt}")
+            };
+
             if !files.is_empty() {
                 full_prompt.push_str("\n\nExisting files for context:\n");
                 for path in &files {
@@ -351,17 +389,35 @@ async fn main() -> Result<()> {
             }
         }
 
+        Commands::Export { output, stack, description } => {
+            let path = std::path::Path::new(&output);
+            let count = remember_code::pack::export_pack(&engine, path, stack.as_deref(), description)?;
+            println!("Exported {count} curated playbooks to {}",path.display());
+        }
+
+        Commands::Import { input, overwrite } => {
+            let path = std::path::Path::new(&input);
+            let stats = remember_code::pack::import_pack(&mut engine, path, overwrite)?;
+            println!(
+                "Import complete from {}: {} added, {} updated, {} skipped.",
+                path.display(),
+                stats.added,
+                stats.updated,
+                stats.skipped
+            );
+        }
+
         Commands::List => {
             let curated = engine.list_curated()?;
             let repos = engine.list_indexed_repos()?;
 
-            if !curated.is_empty() && repos.is_empty() {
+            if curated.is_empty() && repos.is_empty() {
                 println!("No playbooks saved yet. Run `ask` then `save`, or `remember-code github`.");
             }else{
                 if !curated.is_empty() {
                     println!("Curated Playbooks:");
                     for pb in curated {
-                        println!("  [#{}] {} ({})",pb.id.unwrap_or(0),pb.title,pb.stack);
+                        println!("  [#{}] {} ({}) - used {}x",pb.id.unwrap_or(0),pb.title,pb.stack,pb.usage_count);
                     }
                 }
 

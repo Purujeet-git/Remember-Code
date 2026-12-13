@@ -1,4 +1,5 @@
 use anyhow::{Result, anyhow};
+use dirs::config_dir;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
@@ -49,7 +50,20 @@ pub fn app_dir() -> Result<PathBuf> {
 }
 
 pub fn db_path() -> Result<PathBuf> {
-    Ok(app_dir()?.join("memory.db"))
+    if let Ok(custom) = std::env::var("REMEMBER_CODE_DB") {
+        let trimmed = custom.trim();
+        if !trimmed.is_empty() {
+            let path = PathBuf::from(trimmed);
+            if let Some(parent) = path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    fs::create_dir_all(parent)?;
+                }
+            }
+            return Ok(path);
+        }
+    }
+    let dir = config_dir().ok_or_else(|| anyhow!("Could not find config directory"))?;
+    Ok(dir.join("memory.db"))
 }
 
 pub fn session_path() -> Result<PathBuf> {

@@ -27,10 +27,13 @@ struct JsonRpcRequest {
 #[derive(Debug,Deserialize)]
 struct RecallArgs {
     query:String,
-    top_k: Option<usize>,
+    top_k:Option<usize>,
     /// Optional repository filter (e.g. "owner/repo" or "repo") to restrict recall to one codebase
-    repo:Option<String>,
+    repo: Option<String>,
+    /// Optional comma-seperated stack/tag filter (e.g. "rust","python","fastapi","nextjs")
+    stack: Option<String>,
 }
+
 
 #[derive(Debug, Deserialize)]
 struct SavePlaybookArgs {
@@ -206,34 +209,58 @@ async fn handle_tool_call(
                 Err(e) => return tool_error(format!("Invalid arguments: {e}")),
             };
             let top_k = parsed.top_k.unwrap_or(3).clamp(1, 10);
-            let repo_filter = parsed 
-                .repo
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|s| s.to_lowercase());
-
-            let fetch_k = if repo_filter.is_some() {
-                (top_k * 10).min(80)
-            }else{
-                top_k
+            let filter = crate::memory::RecallFilter {
+                repo: parsed.repo.clone(),
+                stack: parsed.stack.clone(),
             };
+            let filter_for_closure = filter.clone();
+
+            // let repo_filter = parsed 
+            //     .repo
+            //     .as_deref()
+            //     .map(str::trim)
+            //     .filter(|s| !s.is_empty())
+            //     .map(|s| s.to_lowercase());
+
+            // let fetch_k = if repo_filter.is_some() {
+            //     (top_k * 10).min(80)
+            // }else{
+            //     top_k
+            // };
 
             match with_engine(state, db_path, move |engine| {
-                let mut matches = engine.recall(&parsed.query,fetch_k)?;
-                if let Some(ref rf) = repo_filter {
-                    matches.retain(|m| {
-                        m.playbook.title.to_lowercase().contains(rf)
-                            || m.playbook.stack.to_lowercase().contains(rf)
-                    });
-                    matches.truncate(top_k);
+                let mut matches = engine.recall_filtered(&parsed.query, top_k, &filter_for_closure)?;
+
+                let hit_ids: Vec<i64> = matches
+                    .iter()
+                    .filter(|m| m.distance < crate::memory::HIT_THRESHOLD)
+                    .filter_map(|m| m.playbook.id)
+                    .collect();
+
+                if !hit_ids.is_empty() {
+                    engine.increment_usage(&hit_ids)?;
+                    for m in &mut matches {
+                        if m.distance < crate::memory::HIT_THRESHOLD {
+                            m.playbook.usage_count += 1;
+                        }
+                    }
                 }
+
                 Ok(matches)
+
             })
             .await
             {
                 Ok(matches) if matches.is_empty() => {
-                    tool_ok("No playbooks found in memory yet.")
+                    if filter.is_empty() {
+                        tool_ok("No matching playbooks found.")
+                    }else{
+                        tool_ok(format!(
+                            "No matching playbooks found for filters (repo: {}, stack: {}). Try broadening or removing filters.",
+                            filter.repo.as_deref().unwrap_or("any"),
+                            filter.stack.as_deref().unwrap_or("any"),
+                        ))
+                    }
                 }
                 Ok(matches) => {
                     let mut out = String::new();
@@ -615,6 +642,10 @@ fn tool_definitions() -> Value {
                     "repo": {
                         "type": "string",
                         "description": "Optional repository name or 'owner/repo' filter to scope recall strictly to a specific company or reference codebase."
+                    },
+                    "stack":{
+                        "type":"string",
+                        "description":"Optional comma-seperated stack or tag filter (e.g. 'rust','python,fastapi','nextjs') to scope semantic recall."
                     }
                 },
                 "required": ["query"]

@@ -1,5 +1,6 @@
 use clap::{Parser, Subcommand};
 
+
 #[derive(Parser)]
 #[command(name = "remember-code",about="Local-first AI coding assistant with procedural memory")]
 pub struct Cli {
@@ -13,8 +14,23 @@ pub enum Commands {
     Ask {
         /// Your coding prompt
         prompt:String,
+        /// Existing files to pass as editing context
         #[arg(short, long = "file")]
-        files:Vec<String>,
+        files: Vec<String>,
+        /// Scope memory recall to specific stack/tags (e.g. --stack "rust" or --stack "python, fastapi")
+        #[arg(long)]
+        stack: Option<String>,
+        // Scope memory recall to a specific indexed Github Repository
+        #[arg(long)]
+        repo:Option<String>,
+        /// Disable automatic scanning of local manifests and directory tree
+        #[arg(long)]
+        no_scan:bool,
+    },
+    /// Preview auto-scanned local project context (manifests, stack, and directory tree)
+    Scan {
+        /// Optional directory path (defaults to current working directory)
+        path: Option<String>,
     },
     //Distill the last answer into a reusable local playbook
     Save,
@@ -50,4 +66,26 @@ pub enum Commands {
     },
     /// Run as a stdio MCP server (for Antigravity & MCP Server)
     Mcp,
+    
+    /// Export curated  playbooks to a portable JSON pack for sharing
+    Export {
+        /// Output JSON file path (e.g. team-playbooks.json)
+        #[arg(default_value = "playbooks.json")]
+        output:String,
+        /// Optional stack/tag filter (e.g. --stack "rust" or --stack "python, fastapi")
+        #[arg(long)]
+        stack:Option<String>,
+        /// Optional pack description stored in the exported JSON
+        #[arg(long)]
+        description: Option<String>,
+    },
+
+    /// Import curated playbooks from a portable JSON pack
+    Import {
+        ///Path to the JSON playbook pack
+        input:String,
+        /// Update existing playbooks that share the same title instead of skipping them
+        #[arg(long)]
+        overwrite: bool,
+    },
 }
