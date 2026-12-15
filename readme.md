@@ -2,102 +2,125 @@
 
 A local-first procedural memory engine, CLI coding assistant, and **Model Context Protocol (MCP)** server written in Rust.
 
-`remember-code` stores distilled engineering **Playbooks** (reusable patterns, template code, and gotchas) alongside indexed **GitHub repository code chunks** in a local `sqlite-vec` vector database using local ONNX embeddings (`fastembed`)—no external vector database or cloud memory service required.
-
-## Core Features
-
-- **Local Semantic Memory (`sqlite-vec` + `fastembed`)**: Fast 384-dimensional local vector search stored in `~/.remember_code/memory.db` (overrideable via `REMEMBER_CODE_DB`).
-- **Two-Tier Knowledge Model**:
-  - **Curated Playbooks**: Distilled patterns with summaries, template code, known gotchas, and auto-tracked `usage_count` (incremented automatically on strong hits at `distance < 1.15`).
-  - **Raw GitHub Code Index**: Chunked source code from your GitHub repositories for cross-project reference.
-- **Scoped Recall Filtering**: Filter semantic recall by `--repo` and comma-separated `--stack` tags with alias normalization (`ts` ↔ `typescript`, `rs` ↔ `rust`, `py` ↔ `python`, `nextjs` ↔ `next.js`).
-- **Auto-Scanned Project Context**: Automatically detects local stack, safe manifests (`Cargo.toml`, `package.json`, `pyproject.toml`, `go.mod`, `Dockerfile`), and directory layout while skipping `.env`, secrets, and build artifacts.
-- **Portable Team Playbook Packs**: Export curated playbooks to version-controlled `.json` packs (`--stack` filterable) and import them idempotently with optional `--overwrite`.
-- **Stdio MCP Server**: Plug directly into MCP-compatible IDEs and AI agents (Cursor, Claude Desktop, Windsurf, Antigravity) over JSON-RPC stdio.
+`remember-code` stores distilled engineering **Playbooks** (reusable patterns, template code, and gotchas) alongside indexed **GitHub repository code chunks** in a local `sqlite-vec` vector database powered by local ONNX embeddings (`fastembed`). Instead of making your AI coding agent repeatedly search files and burn tens of thousands of input tokens rediscovering your conventions, `remember-code` recalls the exact proven pattern locally in **~7 ms** with **0 external embedding API calls**—cutting live billed LLM tokens by **94.5%**.
 
 ---
 
-## Installation
+## Quick Install (No Rust Required)
 
-Requires Rust (2024 edition).
+Prebuilt binaries download directly from GitHub Releases, add `remember-code` to your `PATH`, and automatically register the MCP server in detected clients (**Google Antigravity**, **Cursor**, **Claude Desktop**, and **Windsurf**).
 
+**Windows (PowerShell):**
+```powershell
+irm [https://raw.githubusercontent.com/Purujeet-git/Remember-Code/main/scripts/install.ps1](https://raw.githubusercontent.com/Purujeet-git/Remember-Code/main/scripts/install.ps1) | iex
+```
+
+**macOS & Linux:**
+```bash
+curl -fsSL [https://raw.githubusercontent.com/Purujeet-git/Remember-Code/main/scripts/install.sh](https://raw.githubusercontent.com/Purujeet-git/Remember-Code/main/scripts/install.sh) | sh
+```
+
+**Build from Source (Rust 2024 edition):**
 ```bash
 git clone [https://github.com/Purujeet-git/Remember-Code.git](https://github.com/Purujeet-git/Remember-Code.git)
 cd Remember-Code
 cargo install --path .
+remember-code connect
 ```
 
-Run the interactive setup wizard to configure your LLM provider API key and optionally index your GitHub repositories:
+> **Note:** Using `remember-code` as an MCP memory server in Antigravity, Cursor, Claude Desktop, or Windsurf requires **no external LLM API key**. Run `remember-code config` only if you also want to use the standalone `remember-code ask` / `save` CLI assistant or index private GitHub repositories.
+
+---
+
+## Verified Benchmarks: API & Token Savings
+
+Measured across 4 real engineering tasks on this repository's own `src/` codebase (`tests/api_savings_benchmark.rs`), comparing standard raw-file context against a warm `remember-code` playbook recall.
+
+### 1. Live Billed LLM API Usage (`gemini-3.5-flash-lite`)
+
+Actual server-reported `usage.prompt_tokens` and `usage.completion_tokens` from live API calls:
+
+| Scenario | Targeted Files (Prompt) | `remember-code` (Prompt) | Prompt Saved | Total Billed Saved |
+| :--- | ---: | ---: | ---: | ---: |
+| SQLite-Vec Batch Mutation | 5,936 tk | 232 tk | **96.1%** | **94.2%** |
+| MCP JSON-RPC Tool Handler | 11,068 tk | 249 tk | **97.8%** | **96.7%** |
+| Safe Workspace Context Scanner | 5,845 tk | 205 tk | **96.5%** | **91.9%** |
+| Idempotent JSON Pack Export/Import | 6,915 tk | 187 tk | **97.3%** | **93.3%** |
+| **Total (4 Tasks)** | **29,764 tk** | **873 tk** | **97.1%** | **94.5%** |
+
+* **Prompt Tokens:** `29,764 → 873` (**97.1% saved**)
+* **Completion Tokens:** `1,019 → 829` (**18.6% reduction** — distilled templates and gotchas produce tighter answers)
+* **Total Billed API Tokens:** `30,783 → 1,702` (**94.5% saved**)
+
+### 2. Offline Context, Round-Trip & Latency Benchmark (Real `src/` Files)
+
+| Scenario | Full Repo | Target Files | `remember-code` | vs Target | vs Full Repo | Local Recall |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| SQLite-Vec Batch Mutation | 32,566 tk | 4,598 tk | 173 tk | **96.2%** | **99.5%** | 6.8 ms |
+| MCP JSON-RPC Tool Handler | 32,566 tk | 9,790 tk | 186 tk | **98.1%** | **99.4%** | 7.1 ms |
+| Safe Workspace Context Scanner | 32,566 tk | 4,361 tk | 155 tk | **96.4%** | **99.5%** | 6.4 ms |
+| Idempotent JSON Pack Export/Import | 32,566 tk | 6,429 tk | 154 tk | **97.6%** | **99.5%** | 7.5 ms |
+
+* **Input Tokens (vs Targeted File Reads):** `25,178 → 668` (**97.3% reduction**)
+* **Input Tokens (vs Full Repo Context):** `130,264 → 668` (**99.5% reduction**)
+* **Agentic LLM API Round-Trips:** `14 → 4` (**71.4% fewer API calls**)
+* **External Embedding / Vector DB API Calls:** **0** (100% local `fastembed` ONNX + `sqlite-vec`)
+* **Average Local Recall Latency:** **7.0 ms**
+
+> **Methodology Note:** These benchmarks measure *warm-memory* workflows where recurring patterns have already been distilled locally or imported from a shared `.json` playbook pack. First-time exploratory debugging on unfamiliar code still benefits from reading full source files.
+
+### Reproduce the Benchmarks Yourself
 
 ```bash
-remember-code config
+# Offline deterministic benchmark (free, 0 external API calls)
+cargo test --test api_savings_benchmark benchmark_context_and_roundtrip_savings -- --nocapture
+
+# Live OpenAI-compatible API benchmark (reads real provider usage billing)
+# Set BENCH_API_KEY, BENCH_BASE_URL, and BENCH_MODEL first
+cargo test --test api_savings_benchmark benchmark_live_llm_api_usage -- --ignored --nocapture
 ```
 
 ---
 
-## CLI Usage
+## Core Features
 
-### Ask & Evolve Playbooks
-
-```bash
-# Ask using auto-scanned local project context + semantic memory recall
-remember-code ask "Add JWT bearer middleware to Axum router"
-
-# Scope recall by stack or indexed repository
-remember-code ask "Add rate limiting" --stack "typescript, express"
-remember-code ask "How did we structure the vector store?" --repo "Purujeet-git/Remember-Code"
-
-# Pass explicit files or disable auto-scanning
-remember-code ask "Refactor auth handler" -f src/auth.rs --no-scan
-
-# Distill the last session into a new playbook (or evolve the matched playbook)
-remember-code save
-```
-
-### Inspect Workspace Context
-
-```bash
-# Preview detected stack, manifests, and tree without spending LLM tokens
-remember-code scan
-remember-code scan path/to/project
-```
-
-### Manage Playbooks & GitHub Index
-
-```bash
-# List curated playbooks (ranked by usage_count) and indexed GitHub repos
-remember-code list
-
-# Import repositories from GitHub
-remember-code github
-
-# Remove a specific playbook, a single repo's chunks, or all raw code chunks
-remember-code forget <id>
-remember-code forget-repo owner/repo
-remember-code forget-all-code
-```
-
-### Team Playbook Sharing (`.json` Packs)
-
-```bash
-# Export all curated playbooks (excludes raw [Code] chunks)
-remember-code export team-playbooks.json --description "Core backend conventions"
-
-# Export only a specific stack
-remember-code export rust-pack.json --stack "rust"
-
-# Import a shared pack (skips existing titles by default)
-remember-code import team-playbooks.json
-
-# Update existing playbooks in place while preserving local usage counts
-remember-code import team-playbooks.json --overwrite
-```
+* **Local Semantic Memory (`sqlite-vec` + `fastembed`):** 384-dimensional local ONNX embeddings stored in `~/.remember_code/memory.db` (overrideable via `REMEMBER_CODE_DB`). No cloud vector database, no subscription, and no data leaving your machine.
+* **Two-Tier Knowledge Architecture:**
+  * **Curated Playbooks:** Reusable architectural patterns with summaries, template code, gotchas, and automatic `usage_count` tracking (incremented on every strong recall hit where `distance < 1.15`).
+  * **Raw GitHub Code Index:** Chunked source code from your GitHub repositories for cross-project lookup.
+* **One-Command MCP Auto-Connect:** `remember-code connect` resolves its own absolute binary path and safely patches MCP configs for Google Antigravity, Cursor, Claude Desktop, and Windsurf without touching existing servers or hitting GUI `$PATH` bugs.
+* **Scoped Recall Filtering with Alias Normalization:** Filter recall by `--repo` and comma-separated `--stack` tags (`ts` ↔ `typescript`, `rs` ↔ `rust`, `py` ↔ `python`, `nextjs` ↔ `next.js`) with whole-tag matching on short aliases to prevent false positives.
+* **Safe Local Workspace Context Scanner:** Automatically detects project stack, safe manifests (`Cargo.toml`, `package.json`, `pyproject.toml`, `go.mod`, `Dockerfile`), and directory structure while skipping `.env`, dotfiles, secrets, and build artifacts (`target/`, `node_modules/`, `.git/`).
+* **Portable Team Playbook Packs:** Export curated playbooks (excluding raw `[Code]` repo chunks) to version-controlled `.json` files with optional `--stack` filtering and idempotent `import` (`--overwrite` updates in place while preserving local `usage_count`).
 
 ---
 
-## MCP Server Integration
+## MCP Server Setup & Auto-Connect
 
-Start the JSON-RPC stdio server via `remember-code mcp`. Add the following entry to your MCP client configuration:
+### Automatic Configuration (Recommended)
+
+```bash
+# Auto-detect and connect all installed MCP clients
+remember-code connect
+
+# Connect a specific client globally
+remember-code connect antigravity   # ~/.gemini/config/mcp_config.json
+remember-code connect cursor        # ~/.cursor/mcp.json
+remember-code connect claude        # Claude Desktop config
+remember-code connect windsurf      # ~/.codeium/windsurf/mcp_config.json
+
+# Write a workspace-local config instead of global
+remember-code connect antigravity --local   # .agents/mcp_config.json
+remember-code connect cursor --local        # .cursor/mcp.json
+
+# Cleanly remove remember-code from client config(s)
+remember-code disconnect antigravity
+remember-code disconnect --all
+```
+
+### Manual Configuration
+
+If you prefer manual setup, add `remember-code` to your client's MCP JSON file:
 
 ```json
 {
@@ -114,50 +137,127 @@ Start the JSON-RPC stdio server via `remember-code mcp`. Add the following entry
 
 | Tool | Description |
 | :--- | :--- |
-| `recall_playbooks` | Semantic search across playbooks and code chunks with optional `repo`, `stack`, and `top_k` filters; auto-increments `usage_count` on strong hits (`distance < 1.15`). |
-| `save_playbook` | Store a new curated playbook with stack tags, template code, and gotchas. |
-| `update_playbook` | Evolve an existing playbook by ID. |
-| `list_playbooks` | List curated playbooks and indexed repositories. |
+| `recall_playbooks` | Semantic search over playbooks and indexed code with optional `repo`, `stack`, and `top_k` filters; auto-increments `usage_count` on strong hits (`distance < 1.15`). |
+| `save_playbook` | Save a new curated playbook with stack tags, summary, template code, and gotchas. |
+| `update_playbook` | Update/evolve an existing playbook by ID. |
+| `list_playbooks` | List curated playbooks (ranked by usage) and indexed repositories. |
 | `forget_playbook` | Delete a playbook by ID. |
-| `list_github_repos` | List accessible GitHub repositories for indexing. |
-| `index_github_repo_code` | Fetch, chunk, embed, and index a GitHub repository into local vector memory. |
+| `list_github_repos` | List accessible GitHub repositories available for indexing. |
+| `index_github_repo_code` | Fetch, chunk, embed locally, and index a GitHub repository into `sqlite-vec`. |
+
+---
+
+## CLI Usage
+
+### Ask & Distill Playbooks
+
+```bash
+# Configure LLM provider & optional GitHub token for CLI usage
+remember-code config
+
+# Ask with auto-scanned local project context + semantic memory recall
+remember-code ask "Add JWT bearer middleware to Axum router"
+
+# Scope recall by stack or indexed repository
+remember-code ask "Add rate limiting" --stack "typescript, express"
+remember-code ask "How did we structure batch updates?" --repo "Purujeet-git/Remember-Code"
+
+# Pass explicit files or disable local auto-scanning
+remember-code ask "Refactor auth handler" -f src/auth.rs --no-scan
+
+# Distill the last session into a new playbook (or evolve the matched playbook)
+remember-code save
+```
+
+### Inspect Workspace Context
+
+```bash
+# Preview detected stack, safe manifests, and directory tree (0 LLM tokens spent)
+remember-code scan
+remember-code scan path/to/project
+```
+
+### Manage Playbooks & GitHub Index
+
+```bash
+# List curated playbooks (sorted by usage_count) and indexed GitHub repos
+remember-code list
+
+# Index repositories from GitHub
+remember-code github
+
+# Delete a playbook, a single indexed repo, or all raw code chunks
+remember-code forget <id>
+remember-code forget-repo owner/repo
+remember-code forget-all-code
+```
+
+### Team Playbook Sharing (`.json` Packs)
+
+```bash
+# Export all curated playbooks to a portable JSON pack (skips raw [Code] chunks)
+remember-code export team-playbooks.json --description "Core backend conventions"
+
+# Export only a specific stack
+remember-code export rust-pack.json --stack "rust"
+
+# Import a shared pack (skips matching titles by default)
+remember-code import team-playbooks.json
+
+# Update existing playbooks in place while preserving local usage_count
+remember-code import team-playbooks.json --overwrite
+```
 
 ---
 
 ## Architecture
 
 ```text
+.github/workflows/
+└── release.yml                # Automated cross-platform builds (Windows, macOS, Linux)
+scripts/
+├── install.ps1                # Windows one-line installer + MCP auto-connect
+└── install.sh                 # macOS & Linux one-line installer + MCP auto-connect
 src/
-├── main.rs            # CLI entrypoint and command orchestration
-├── cli.rs             # Clap argument and subcommand definitions
-├── config.rs          # Config wizard, env loading, and DB path resolution
-├── context.rs         # Local manifest and directory tree scanner
-├── github.rs          # GitHub API fetcher and code chunker
-├── mcp.rs             # JSON-RPC 2.0 stdio MCP server
-├── pack.rs            # Portable JSON playbook export/import
-├── models.rs          # Shared Playbook and SearchMatch structs
-├── agent/             # LLM client, session distiller, and XML file applier
-└── memory/            # fastembed ONNX embedder, sqlite-vec store, and RecallFilter
+├── main.rs                    # CLI entrypoint and command orchestration
+├── cli.rs                     # Clap subcommands and argument parsing
+├── config.rs                  # Setup wizard, env loading, and DB path resolution
+├── connect.rs                 # Atomic MCP auto-connect / disconnect for IDE clients
+├── context.rs                 # Bounded, secret-safe workspace manifest & tree scanner
+├── github.rs                  # GitHub API fetcher and code chunker
+├── mcp.rs                     # JSON-RPC 2.0 stdio MCP server
+├── pack.rs                    # Versioned portable JSON playbook export/import
+├── models.rs                  # Playbook and SearchMatch domain models
+├── agent/                     # LLM client, session distiller, and XML file applier
+└── memory/                    # fastembed ONNX embedder, sqlite-vec store, RecallFilter
 tests/
-└── mcp_integration.rs # End-to-end tag filter, scanner, and MCP lifecycle tests
+├── mcp_integration.rs         # Tag filter, workspace scanner, and MCP lifecycle tests
+└── api_savings_benchmark.rs   # Offline & live-API token and round-trip benchmarks
 ```
 
 ---
 
-## Development & Testing
+## Testing & Verification
 
 ```bash
+# Run the full integration and offline benchmark suite
 cargo test
+
+# Run MCP JSON-RPC lifecycle, scanner, and alias-filter tests only
+cargo test --test mcp_integration
 ```
 
-Integration tests automatically isolate state using `REMEMBER_CODE_DB` against a temporary SQLite file so your live `~/.remember_code/memory.db` is never modified.
+All tests isolate state via `REMEMBER_CODE_DB` in temporary files so your live `~/.remember_code/memory.db` is never touched.
 
 ---
 
-## Launch Roadmap
+## Completed v0.1.0 Milestones
 
+- [x] Local-first `sqlite-vec` + `fastembed` ONNX vector store with zero external DB dependencies
 - [x] Auto-increment `usage_count` on strong recall hits (`distance < 1.15`)
-- [x] Stack & tag filtering in `recall_playbooks` and CLI `ask` with alias normalization
-- [x] Auto-scanning local project context (`Cargo.toml`, `package.json`, `pyproject.toml`, directory tree)
-- [x] Team playbook sharing via portable `.json` export/import packs
-- [x] Codebase hygiene & automated MCP JSON-RPC integration tests
+- [x] Scoped `--repo` and `--stack` filtering with normalized aliases and short-tag boundary safety
+- [x] Secret-safe local project context scanner (`Cargo.toml`, `package.json`, `pyproject.toml`, directory tree)
+- [x] Portable `.json` team playbook export/import packs with idempotent `--overwrite`
+- [x] One-command MCP auto-connect (`remember-code connect`) for Antigravity, Cursor, Claude Desktop, and Windsurf
+- [x] Automated MCP JSON-RPC integration suite and verified offline + live-API token savings benchmarks
+- [x] Cross-platform GitHub Release pipeline and one-line Windows/macOS/Linux installers
