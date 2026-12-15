@@ -1,4 +1,5 @@
 use clap::{Parser, Subcommand};
+use crate::connect::McpClient;
 
 
 #[derive(Parser)]
@@ -87,5 +88,32 @@ pub enum Commands {
         /// Update existing playbooks that share the same title instead of skipping them
         #[arg(long)]
         overwrite: bool,
+    },
+
+
+    /// Auto-register remember-code as an MCP server in Antigravity, Cursor, Claude, or Windsurf
+    Connect {
+        //Target client (defaults to auto-detecting installed clients when omitted)
+        #[arg(value_enum)]
+        client: Option<McpClient>,
+        // Write a workspace-local config(e.g. .agents/mcp_config.json) instead of global
+        #[arg(long)]
+        local:bool,
+        // connect all detected MCP clients on this machine
+        #[arg(long)]
+        all: bool,
+    },
+
+    //Remove remember-code from an MCP client's configuration
+    Disconnect {
+        // Target client (defaults to all detected clients when omitted)
+        #[arg(value_enum)]
+        client: Option<McpClient>,
+        // Remove from workspace-local config instead of global
+        #[arg(long)]
+        local: bool,
+        //Disconnect from all detected MCP clients
+        #[arg(long)]
+        all:bool,
     },
 }

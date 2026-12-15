@@ -238,6 +238,52 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
+    if let Commands::Connect { client, local, all } = cli.command {
+        let targets: Vec<remember_code::connect::McpClient> = match (client, all) {
+            (Some(c), _) => vec![c],
+            (None, _) => {
+                let detected: Vec<_> = remember_code::connect::McpClient::all()
+                    .iter()
+                    .copied()
+                    .filter(|&c| remember_code::connect::is_client_detected(c))
+                    .collect();
+                if detected.is_empty() {
+                    println!("No supported MCP clients detected automatically.");
+                    println!("Run `remember-code connect antigravity` (or cursor, claude, windsurf) explicitly.");
+                    return Ok(());
+                }
+                detected
+            }
+        };
+
+        for target in targets {
+            let path = remember_code::connect::connect_client(target, local)?;
+            println!("[Connected] {} -> {}",target.display_name(), path.display());
+            println!("  Next: {}",target.reload_hint());
+        }
+        return  Ok(());
+    }
+
+    if let Commands::Disconnect { client, local, all } = cli.command {
+        let targets: Vec<remember_code::connect::McpClient> = match (client,all) {
+            (Some(c),_) => vec![c],
+            (None, _) => remember_code::connect::McpClient::all().to_vec(),
+        };
+
+
+        let mut removed_any = false;
+        for target in targets {
+            if let Ok((path,true)) = remember_code::connect::disconnect_client(target, local) {
+                println!("[Disconnected] {} ({})",target.display_name(), path.display());
+                removed_any = true;
+            }
+        }
+        if !removed_any {
+            println!("No remember-code MCP entries found to remove.");
+        }
+        return Ok(());
+    }
+
     if let Commands::Scan {path}  = cli.command {
         let ctx = match path {
             Some(p) => remember_code::context::scan_directory(std::path::Path::new(&p))?,
@@ -261,7 +307,7 @@ async fn main() -> Result<()> {
     let mut engine = MemoryEngine::open(db_path)?;
 
     match cli.command {
-        Commands::Config | Commands::Mcp | Commands::Scan { .. }=> unreachable!(),
+        Commands::Config | Commands::Mcp | Commands::Scan { .. } | Commands::Connect { .. } | Commands::Disconnect { .. }=> unreachable!(),
         Commands::Github { user, repos, raw } => {
             run_github_import(&mut engine, user, repos, raw).await?;
         }

@@ -1,6 +1,7 @@
 pub mod agent;
 pub mod cli;
 pub mod config;
+pub mod connect;
 pub mod context;
 pub mod github;
 pub mod mcp;
