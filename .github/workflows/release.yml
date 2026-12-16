@@ -17,7 +17,7 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            target: windows-latest
+            target: x86_64-pc-windows-msvc
             asset: remember-code-windows-x86_64
             ext: .exe
             archive: zip
@@ -26,24 +26,18 @@ jobs:
             asset: remember-code-macos-aarch64
             ext: ""
             archive: tar.gz
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-            asset: remember-code-macos-x86_64
-            ext: ""
-            archive: tar.gz
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             asset: remember-code-linux-x86_64
             ext: ""
             archive: tar.gz
 
-
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Linux TLS dependencies
         if: runner.os == 'Linux'
-        run: sudo api-get update && sudo apt-get install -y pkg-config libssl-dev
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -53,10 +47,10 @@ jobs:
       - name: Build release binary
         run: cargo build --release --target ${{ matrix.target }}
 
-      - name: Package Windows zip 
+      - name: Package Windows zip
         if: matrix.archive == 'zip'
         shell: pwsh
-        run: | 
+        run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/remember-code${{ matrix.ext }}" "dist/"
           Compress-Archive -Path "dist/*" -DestinationPath "${{ matrix.asset }}.zip"
@@ -73,4 +67,4 @@ jobs:
         with:
           files: |
             ${{ matrix.asset }}.${{ matrix.archive }}
-          generate_release_notes: true
+          generate_
