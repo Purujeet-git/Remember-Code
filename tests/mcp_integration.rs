@@ -217,3 +217,4 @@ fn mcp_jsonrpc_full_lifecycle() {
 
     let _ = fs::remove_file(&db_path);
 }
+

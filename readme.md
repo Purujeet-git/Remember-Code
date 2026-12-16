@@ -8,14 +8,14 @@ A local-first procedural memory engine, CLI coding assistant, and **Model Contex
 
 ## Quick Install (No Rust Required)
 
-Prebuilt binaries download directly from GitHub Releases, add `remember-code` to your `PATH`, and automatically register the MCP server in detected clients (**Google Antigravity**, **Cursor**, **Claude Desktop**, and **Windsurf**).
+Prebuilt binaries download directly from GitHub Releases (Windows `x86_64`, macOS Apple Silicon `aarch64`, and Linux `x86_64`), add `remember-code` to your `PATH`, register the MCP server in detected clients (**Google Antigravity**, **Claude Code**, **Cursor**, **Claude Desktop**, and **Windsurf**), and automatically sync recall-first rules into `GEMINI.md` and `CLAUDE.md`.
 
 **Windows (PowerShell):**
 ```powershell
 irm [https://raw.githubusercontent.com/Purujeet-git/Remember-Code/main/scripts/install.ps1](https://raw.githubusercontent.com/Purujeet-git/Remember-Code/main/scripts/install.ps1) | iex
 ```
 
-**macOS & Linux:**
+**macOS (Apple Silicon) & Linux (`x86_64`):**
 ```bash
 curl -fsSL [https://raw.githubusercontent.com/Purujeet-git/Remember-Code/main/scripts/install.sh](https://raw.githubusercontent.com/Purujeet-git/Remember-Code/main/scripts/install.sh) | sh
 ```
@@ -28,7 +28,9 @@ cargo install --path .
 remember-code connect
 ```
 
-> **Note:** Using `remember-code` as an MCP memory server in Antigravity, Cursor, Claude Desktop, or Windsurf requires **no external LLM API key**. Run `remember-code config` only if you also want to use the standalone `remember-code ask` / `save` CLI assistant or index private GitHub repositories.
+> **Note:** Using `remember-code` as an MCP memory server in Antigravity, Claude Code, Cursor, Claude Desktop, or Windsurf requires **no external LLM API key**. Run `remember-code config` only if you also want to use the standalone `remember-code ask` / `save` CLI assistant or index private GitHub repositories.
+>
+> *Platform note:* Prebuilt binaries are not published for Intel macOS (`x86_64-apple-darwin`) because `ort-sys` (ONNX Runtime) does not distribute Intel Mac prebuilts.
 
 ---
 
@@ -84,11 +86,11 @@ cargo test --test api_savings_benchmark benchmark_live_llm_api_usage -- --ignore
 
 ## Core Features
 
-* **Local Semantic Memory (`sqlite-vec` + `fastembed`):** 384-dimensional local ONNX embeddings stored in `~/.remember_code/memory.db` (overrideable via `REMEMBER_CODE_DB`). No cloud vector database, no subscription, and no data leaving your machine.
+* **Local Semantic Memory & Zero Repo Bloat (`sqlite-vec` + `fastembed`):** 384-dimensional local ONNX embeddings and vector state live globally in `~/.remember_code/memory.db` (overrideable via `REMEMBER_CODE_DB`) and `~/.remember_code/fastembed_cache`. No cloud vector DB, no data leaving your machine, and no `.fastembed_cache/` folders dropped into your Git repositories.
 * **Two-Tier Knowledge Architecture:**
   * **Curated Playbooks:** Reusable architectural patterns with summaries, template code, gotchas, and automatic `usage_count` tracking (incremented on every strong recall hit where `distance < 1.15`).
   * **Raw GitHub Code Index:** Chunked source code from your GitHub repositories for cross-project lookup.
-* **One-Command MCP Auto-Connect:** `remember-code connect` resolves its own absolute binary path and safely patches MCP configs for Google Antigravity, Cursor, Claude Desktop, and Windsurf without touching existing servers or hitting GUI `$PATH` bugs.
+* **One-Command MCP Auto-Connect & Agent Rule Syncing:** `remember-code connect` resolves its own absolute binary path and atomically patches MCP configs for **Google Antigravity**, **Claude Code**, **Cursor**, **Claude Desktop**, and **Windsurf** without touching existing servers or hitting GUI `$PATH` bugs. For Antigravity and Claude Code, it also injects idempotent, marker-delimited recall-first instructions (`<!-- remember-code:start -->` … `<!-- remember-code:end -->`) into `GEMINI.md` and `CLAUDE.md`—preserving your existing rules and removing only the managed block on `disconnect`.
 * **Scoped Recall Filtering with Alias Normalization:** Filter recall by `--repo` and comma-separated `--stack` tags (`ts` ↔ `typescript`, `rs` ↔ `rust`, `py` ↔ `python`, `nextjs` ↔ `next.js`) with whole-tag matching on short aliases to prevent false positives.
 * **Safe Local Workspace Context Scanner:** Automatically detects project stack, safe manifests (`Cargo.toml`, `package.json`, `pyproject.toml`, `go.mod`, `Dockerfile`), and directory structure while skipping `.env`, dotfiles, secrets, and build artifacts (`target/`, `node_modules/`, `.git/`).
 * **Portable Team Playbook Packs:** Export curated playbooks (excluding raw `[Code]` repo chunks) to version-controlled `.json` files with optional `--stack` filtering and idempotent `import` (`--overwrite` updates in place while preserving local `usage_count`).
@@ -104,19 +106,41 @@ cargo test --test api_savings_benchmark benchmark_live_llm_api_usage -- --ignore
 remember-code connect
 
 # Connect a specific client globally
-remember-code connect antigravity   # ~/.gemini/config/mcp_config.json
+remember-code connect antigravity   # ~/.gemini/config/mcp_config.json + ~/.gemini/GEMINI.md
+remember-code connect claude-code   # ~/.claude.json + ~/.claude/CLAUDE.md
 remember-code connect cursor        # ~/.cursor/mcp.json
 remember-code connect claude        # Claude Desktop config
 remember-code connect windsurf      # ~/.codeium/windsurf/mcp_config.json
 
-# Write a workspace-local config instead of global
-remember-code connect antigravity --local   # .agents/mcp_config.json
+# Write workspace-local config & rules instead of global
+remember-code connect antigravity --local   # .agents/mcp_config.json + ./GEMINI.md
+remember-code connect claude-code --local   # .mcp.json + ./CLAUDE.md
 remember-code connect cursor --local        # .cursor/mcp.json
 
-# Cleanly remove remember-code from client config(s)
+# Cleanly remove remember-code MCP entries and managed rule blocks
 remember-code disconnect antigravity
+remember-code disconnect claude-code
 remember-code disconnect --all
 ```
+
+### Supported Clients & Synced Files
+
+| Client | CLI Target | Global MCP Config | Workspace (`--local`) Config | Auto-Synced Rules File |
+| :--- | :--- | :--- | :--- | :--- |
+| **Google Antigravity** | `antigravity` | `~/.gemini/config/mcp_config.json` | `.agents/mcp_config.json` | `~/.gemini/GEMINI.md` / `./GEMINI.md` |
+| **Claude Code** | `claude-code` | `~/.claude.json` *(or `$CLAUDE_CONFIG_DIR/.claude.json`)* | `.mcp.json` | `~/.claude/CLAUDE.md` / `./CLAUDE.md` |
+| **Cursor** | `cursor` | `~/.cursor/mcp.json` | `.cursor/mcp.json` | — |
+| **Claude Desktop** | `claude` | OS config dir `Claude/claude_desktop_config.json` | *(Global only)* | — |
+| **Windsurf** | `windsurf` | `~/.codeium/windsurf/mcp_config.json` | *(Global only)* | — |
+
+### Claude Code Quick Notes
+
+* **Native CLI alternative:** You can also register the server directly through Claude Code's own CLI:
+  ```bash
+  claude mcp add --scope user --transport stdio remember-code -- remember-code mcp
+  ```
+* **Verify connection:** Run `claude mcp list` in your terminal (look for `✔ Connected`) or `/mcp` inside an active Claude Code session.
+* **Project-scoped approval:** When using `remember-code connect claude-code --local` (`.mcp.json`), Claude Code prompts for one-time approval the first time you open `claude` in that repo. Global installs (`~/.claude.json`) connect immediately.
 
 ### Manual Configuration
 
@@ -213,23 +237,25 @@ remember-code import team-playbooks.json --overwrite
 ## Architecture
 
 ```text
+AGENTS.md                      # Repository invariants & guide for AI coding agents
+SKILLS.md                      # Step-by-step agent engineering workflows per subsystem
 .github/workflows/
-└── release.yml                # Automated cross-platform builds (Windows, macOS, Linux)
+└── release.yml                # Automated releases (Windows x86_64, macOS arm64, Linux x86_64)
 scripts/
 ├── install.ps1                # Windows one-line installer + MCP auto-connect
-└── install.sh                 # macOS & Linux one-line installer + MCP auto-connect
+└── install.sh                 # macOS (arm64) & Linux (x86_64) one-line installer
 src/
 ├── main.rs                    # CLI entrypoint and command orchestration
 ├── cli.rs                     # Clap subcommands and argument parsing
 ├── config.rs                  # Setup wizard, env loading, and DB path resolution
-├── connect.rs                 # Atomic MCP auto-connect / disconnect for IDE clients
+├── connect.rs                 # Atomic MCP auto-connect & GEMINI.md / CLAUDE.md rule syncing
 ├── context.rs                 # Bounded, secret-safe workspace manifest & tree scanner
 ├── github.rs                  # GitHub API fetcher and code chunker
 ├── mcp.rs                     # JSON-RPC 2.0 stdio MCP server
 ├── pack.rs                    # Versioned portable JSON playbook export/import
 ├── models.rs                  # Playbook and SearchMatch domain models
 ├── agent/                     # LLM client, session distiller, and XML file applier
-└── memory/                    # fastembed ONNX embedder, sqlite-vec store, RecallFilter
+└── memory/                    # Global fastembed ONNX cache, sqlite-vec store, RecallFilter
 tests/
 ├── mcp_integration.rs         # Tag filter, workspace scanner, and MCP lifecycle tests
 └── api_savings_benchmark.rs   # Offline & live-API token and round-trip benchmarks
@@ -251,13 +277,15 @@ All tests isolate state via `REMEMBER_CODE_DB` in temporary files so your live `
 
 ---
 
-## Completed v0.1.0 Milestones
+## Completed Milestones
 
-- [x] Local-first `sqlite-vec` + `fastembed` ONNX vector store with zero external DB dependencies
+- [x] Local-first `sqlite-vec` + `fastembed` ONNX vector store with global `~/.remember_code/fastembed_cache` (zero repo bloat)
 - [x] Auto-increment `usage_count` on strong recall hits (`distance < 1.15`)
 - [x] Scoped `--repo` and `--stack` filtering with normalized aliases and short-tag boundary safety
 - [x] Secret-safe local project context scanner (`Cargo.toml`, `package.json`, `pyproject.toml`, directory tree)
 - [x] Portable `.json` team playbook export/import packs with idempotent `--overwrite`
-- [x] One-command MCP auto-connect (`remember-code connect`) for Antigravity, Cursor, Claude Desktop, and Windsurf
+- [x] One-command MCP auto-connect (`remember-code connect`) for Google Antigravity, Claude Code, Cursor, Claude Desktop, and Windsurf
+- [x] Automatic marker-based `GEMINI.md` and `CLAUDE.md` rule syncing with clean `disconnect` teardown
 - [x] Automated MCP JSON-RPC integration suite and verified offline + live-API token savings benchmarks
-- [x] Cross-platform GitHub Release pipeline and one-line Windows/macOS/Linux installers
+- [x] Cross-platform GitHub Release pipeline (`Windows x86_64`, `macOS arm64`, `Linux x86_64`) and one-line installers
+- [x] Agent-ready repository documentation (`AGENTS.md` and `SKILLS.md`)

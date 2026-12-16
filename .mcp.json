@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "remember-code": {
+      "args": [
+        "mcp"
+      ],
+      "command": "C:\\Users\\Purujeet Kumar\\.cargo\\bin\\remember-code.exe"
+    }
+  }
+}

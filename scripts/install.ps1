@@ -22,7 +22,7 @@ if ($Parts -notcontains $InstallDir) {
     Write-Host "Added $InstallDir to User PATH." -ForegroundColor Green
 }
 
-Write-Host "`nAuto-connecting detected MCP clients (Antigravity, Cursor, Claude, Windsurf)..." -ForegroundColor Cyan
+Write-Host "`nAuto-connecting detected MCP clients (Antigravity, Claude Code, Cursor, Claude, Windsurf)..." -ForegroundColor Cyan
 & $ExePath connect
 
 Write-Host "`nDone! Restart your terminal to use `remember-code` globally." -ForegroundColor Green

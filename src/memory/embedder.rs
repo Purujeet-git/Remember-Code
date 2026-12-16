@@ -1,5 +1,7 @@
-use anyhow::{anyhow,Result};
-use fastembed::{EmbeddingModel, TextEmbedding, TextInitOptions};
+use std::path::PathBuf;
+
+use anyhow::{Result, anyhow};
+use fastembed::{EmbeddingModel, InitOptions, TextEmbedding, TextInitOptions};
 
 pub struct Embedder {
     model: TextEmbedding,
@@ -7,26 +9,30 @@ pub struct Embedder {
 
 impl Embedder {
     pub fn new() -> Result<Self> {
-        Self::with_progress(true)  
+        Self::with_progress(true)
     }
 
-    pub fn new_silent() -> Result<Self> {
+  pub fn new_silent() -> Result<Self> {
         Self::with_progress(false)
     }
 
-    fn with_progress(show_progress:bool) -> Result<Self> {
-        let cache_dir = crate::config::app_dir()?.join("models");
-        let model = TextEmbedding::try_new(
-            TextInitOptions::new(EmbeddingModel::AllMiniLML6V2)
-                .with_cache_dir(cache_dir)
-                .with_show_download_progress(show_progress),   
-        )?;
+    fn with_progress(show_progress: bool) -> Result<Self> {
+        let cache_dir = dirs::home_dir()
+            .map(|h| h.join(".remember_code").join("fastembed_cache"))
+            .unwrap_or_else(|| PathBuf::from(".fastembed_cache"));
 
+        let _ = std::fs::create_dir_all(&cache_dir);
+
+        let model = TextEmbedding::try_new(
+            InitOptions::new(EmbeddingModel::AllMiniLML6V2) // match your existing model variant
+                .with_cache_dir(cache_dir)
+                .with_show_download_progress(show_progress),
+        )?;
         Ok(Self { model })
     }
-
-    pub fn embed_one(&mut self, text:&str) -> Result<Vec<f32>> {
-        let mut embeddings = self.model.embed(vec![text],None)?;
+    
+    pub fn embed_one(&mut self, text: &str) -> Result<Vec<f32>> {
+        let mut embeddings = self.model.embed(vec![text], None)?;
         embeddings
             .pop()
             .ok_or_else(|| anyhow!("Failed to generate embedding"))
@@ -38,5 +44,4 @@ impl Embedder {
         }
         Ok(self.model.embed(texts.to_vec(), Some(32))?)
     }
-
 }

@@ -258,13 +258,19 @@ async fn main() -> Result<()> {
 
         for target in targets {
             let path = remember_code::connect::connect_client(target, local)?;
+
             println!("[Connected] {} -> {}",target.display_name(), path.display());
+
+            if let Some(md_path) = remember_code::connect::sync_client_instructions(target, local)? {
+                println!("[Instructions] Updated {}",md_path.display());
+            }
             println!("  Next: {}",target.reload_hint());
         }
         return  Ok(());
     }
 
     if let Commands::Disconnect { client, local, all } = cli.command {
+
         let targets: Vec<remember_code::connect::McpClient> = match (client,all) {
             (Some(c),_) => vec![c],
             (None, _) => remember_code::connect::McpClient::all().to_vec(),
@@ -275,6 +281,10 @@ async fn main() -> Result<()> {
         for target in targets {
             if let Ok((path,true)) = remember_code::connect::disconnect_client(target, local) {
                 println!("[Disconnected] {} ({})",target.display_name(), path.display());
+                removed_any = true;
+            }
+            if let Ok(Some(md_path)) = remember_code::connect::remove_client_instructions(target, local) {
+                println!("[Instructions] Cleaned {}",md_path.display());
                 removed_any = true;
             }
         }

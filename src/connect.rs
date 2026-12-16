@@ -1,15 +1,76 @@
 use anyhow::{bail,Context,Result};
 use clap::ValueEnum;
 use serde_json::{json, Map, Value};
+// use std::fmt::format;
 use std::fs;
 use std::path::{Path,PathBuf};
 
 
+
+
 const SERVER_NAME: &str = "remember-code";
+
+const MD_START_MARKER: &str = "<!-- remember-code:start -->";
+const MD_END_MARKER: &str = "<!-- remember-code:end -->";
+const AGENT_INSTRUCTIONS_BODY: &str = r#"## Memory & Token Savings (`remember-code`)
+- **Recall first:** Before running broad file searches (`Glob`/`Grep`) or reading multiple files, call `recall_playbooks` (with `stack` or `repo` filters when known).
+- **Trust hits, fall back on misses:** When a playbook matches, follow its template and gotchas directly and only open files you need to edit. On a miss, inspect the codebase normally.
+- **Keep memory high-signal:** After fixing a non-trivial bug or establishing a reusable pattern, briefly offer to store a concise, secret-free playbook via `save_playbook` (or refine an existing match with `update_playbook`)."#;
+
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_md(name: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("remember_code_{name}_{nanos}.md"))
+    }
+
+    #[test]
+    fn claude_md_upsert_is_idempotent_and_preserves_user_rules() {
+        let path = temp_md("claude_rules");
+        fs::write(&path, "# My Custom Rules\n- Always use pnpm.\n").unwrap();
+
+        // First insert appends cleanly
+        upsert_instructions_file(&path).unwrap();
+        let after_first = fs::read_to_string(&path).unwrap();
+        assert!(after_first.contains("# My Custom Rules\n- Always use pnpm."));
+        assert_eq!(after_first.matches(MD_START_MARKER).count(), 1);
+
+        // Second insert updates in place without duplicating
+        upsert_instructions_file(&path).unwrap();
+        let after_second = fs::read_to_string(&path).unwrap();
+        assert_eq!(after_first, after_second);
+
+        // Disconnect removes only the remember-code block
+        assert!(remove_instruction_from_file(&path).unwrap());
+        let after_remove = fs::read_to_string(&path).unwrap();
+        assert_eq!(after_remove, "# My Custom Rules\n- Always use pnpm.\n");
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn claude_md_removes_file_when_only_managed_block_exists() {
+        let path = temp_md("claude_only");
+        upsert_instructions_file(&path).unwrap();
+        assert!(path.exists());
+
+        assert!(remove_instruction_from_file(&path).unwrap());
+        assert!(!path.exists());
+    }
+}
 
 #[derive(Debug,Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum McpClient {
     Antigravity,
+    ClaudeCode,
     Cursor,
     Claude,
     Windsurf,
@@ -19,15 +80,17 @@ impl McpClient {
     pub fn display_name(self) -> &'static str {
         match self {
             Self::Antigravity => "Google Antigravity",
+            Self::ClaudeCode => "Claude Code",
             Self::Cursor => "Cursor",
-            Self::Claude => "Claude Destop",
-            Self::Windsurf => "Windsurf",
+            Self::Claude => "Claude Desktop",
+            Self::Windsurf => "Windsurf"
         }
     }
 
     pub fn reload_hint(self) -> &'static str {
         match self {
             Self::Antigravity => "Click Refresh in Antigravity's MCP Servers menu (or run /mcp in CLI).",
+            Self::ClaudeCode => "Run `claude mcp list` to verify, or `/mcp` inside a Claude Code session.",
             Self::Cursor => "Reload Cursor or toggle MCP Servers in Cursor Settings.",
             Self::Claude => "Restart Claude Desktop to load the server.",
             Self::Windsurf => "Click Refresh in Windsurf's MCP configuration panel.",
@@ -37,6 +100,7 @@ impl McpClient {
     pub fn all() -> &'static [McpClient] {
         &[
             Self::Antigravity,
+            Self::ClaudeCode,
             Self::Cursor,
             Self::Claude,
             Self::Windsurf,
@@ -49,6 +113,7 @@ pub fn config_path(client: McpClient, local:bool) -> Result<PathBuf> {
         let cwd = std::env::current_dir()?;
         return match client {
             McpClient::Antigravity => Ok(cwd.join(".agents").join("mcp_config.json")),
+            McpClient::ClaudeCode => Ok(cwd.join(".mcp.json")),
             McpClient::Cursor => Ok(cwd.join(".cursor").join("mcp.json")),
             McpClient::Claude | McpClient::Windsurf => {
                 bail!("{} does not support workspace-local MCP configs; omit --local.",client.display_name())
@@ -59,6 +124,14 @@ pub fn config_path(client: McpClient, local:bool) -> Result<PathBuf> {
     let home = dirs::home_dir().context("Could not resolve home directory.")?;
     match client {
         McpClient::Antigravity => Ok(home.join(".gemini").join("config").join("mcp_config.json")),
+        McpClient::ClaudeCode => {
+            if let Ok(dir) = std::env::var("CLAUDE_CONFIG_DIR") {
+                if !dir.trim().is_empty() {
+                    return Ok(PathBuf::from(dir).join(".claude.json"));
+                }
+            }
+            Ok(home.join(".claude.json"))
+        }
         McpClient::Cursor => Ok(home.join(".cursor").join("mcp.json")),
         McpClient::Claude => {
             let cfg = dirs::config_dir().context("Could not resolve OS config directory")?;
@@ -82,6 +155,12 @@ pub fn is_client_detected(client: McpClient) -> bool {
         McpClient::Antigravity => dirs::home_dir()
             .map(|h| h.join(".gemini").exists())
             .unwrap_or(false),
+        McpClient::ClaudeCode => {
+            std::env::var_os("CLAUDE_CONFIG_DIR").is_some()
+                || dirs::home_dir()
+                    .map(|h| h.join(".claude").exists())
+                    .unwrap_or(false)
+        }
         _ => path.parent().map(Path::exists).unwrap_or(false),
     }
 }
@@ -173,5 +252,138 @@ fn write_json_atomic(path: &Path, value: &Value) -> Result<()> {
         .with_context(|| format!("Failed to write temp config {}",tmp.display()))?;
     fs::rename(&tmp, path)
         .with_context(|| format!("Failed to update {}",path.display()))?;
+    Ok(())
+}
+
+pub fn instructions_path(client: McpClient, local:bool) -> Result<Option<PathBuf>> {
+    match client{
+        McpClient::Antigravity => {
+            if local {
+                return Ok(Some(std::env::current_dir()?.join("GEMINI.md")));
+            }
+            let home = dirs::home_dir().context("Could not resolve home directory")?;
+            Ok(Some(home.join(".gemini").join("GEMINI.md")))
+        }
+        McpClient::ClaudeCode => {
+            if local {
+                return Ok(Some(std::env::current_dir()?.join("CLAUDE.md")));
+            }
+            if let Ok(dir) = std::env::var("CLAUDE_CONFIG_DIR") {
+                if !dir.trim().is_empty() {
+                    return Ok(Some(PathBuf::from(dir).join("CLAUDE.md")));
+                }
+            }
+            let home = dirs::home_dir().context("Could not resolve home directory")?;
+            Ok(Some(home.join(".claude").join("CLAUDE.md")))
+        }
+        McpClient::Cursor | McpClient::Claude | McpClient::Windsurf => Ok(None),
+    }
+}
+
+pub fn sync_client_instructions(client:McpClient,local: bool) -> Result<Option<PathBuf>> {
+    let Some(path) = instructions_path(client, local)? else {
+        return Ok(None);
+    };
+    upsert_instructions_file(&path)?;
+    Ok(Some(path))
+}
+
+pub fn remove_client_instructions(client: McpClient, local: bool) -> Result<Option<PathBuf>> {
+    let Some(path) = instructions_path(client, local)? else {
+        return Ok(None);
+    };
+    if remove_instruction_from_file(&path)? {
+        Ok(Some(path))
+    } else {
+        Ok(None)
+    }
+}
+
+pub fn upsert_instructions_file(path: &Path) -> Result<()> {
+    let block = format!("{MD_START_MARKER}\n{AGENT_INSTRUCTIONS_BODY}\n{MD_END_MARKER}");
+
+    let updated = if path.exists() {
+        let existing = fs::read_to_string(path)
+            .with_context(|| format!("Failed to read {}", path.display()))?;
+
+        match (existing.find(MD_START_MARKER),existing.find(MD_END_MARKER)) {
+            (Some(start), Some(end)) if end >= start => {
+                let after_end = end + MD_END_MARKER.len();
+                let mut out = String::with_capacity(existing.len() + block.len());
+                out.push_str(&existing[..start]);
+                out.push_str(&block);
+                out.push_str(&existing[after_end..]);
+                if !out.ends_with('\n') {
+                    out.push('\n');
+                }
+                out
+            }
+            (Some(_), _) | (_, Some(_)) => {
+                bail!(
+                    "Found an unclosed remember-code marker in {}; fix or remove the partial marker and retry.",
+                    path.display()
+                );
+            }
+            (None,None) => {
+                let trimmed = existing.trim_end();
+                if trimmed.is_empty() {
+                    format!("{block}\n")
+                }else{
+                    format!("{trimmed}\n\n{block}\n")
+                }
+            }
+        }
+    }else {
+            format!("{block}\n")
+    };
+    write_text_atomic(path,&updated)
+}
+
+pub fn remove_instruction_from_file(path:&Path) -> Result<bool> {
+    if !path.exists() {
+        return Ok(false);
+    }
+
+    let existing = fs::read_to_string(path)
+        .with_context(|| format!("Failed to read {}",path.display()))?;
+
+    let (Some(start),Some(end)) = (existing.find(MD_START_MARKER), existing.find(MD_END_MARKER))
+    else{
+        return Ok(false);
+    };
+    if end < start {
+        return Ok(false);
+    }
+
+    let before = existing[..start].trim_end();
+    let after = existing[end + MD_END_MARKER.len()..].trim_start();
+
+    let remaining = match (before.is_empty(),after.is_empty()) {
+        (true,true) => {
+            fs::remove_file(path)
+                .with_context(|| format!("Failed to remove empty {}",path.display()))?;
+            return Ok(true);
+        }
+        (false,true) => format!("{before}\n"),
+        (true,false) => format!("{after}\n"),
+        (false, false) => format!("{before}\n\n{after}\n"),
+    };
+
+    write_text_atomic(path,&remaining)?;
+    Ok(true)
+}
+
+fn write_text_atomic(path: &Path,content: &str) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+
+    let tmp = path.with_extension("md.tmp");
+    fs::write(&tmp, content)
+        .with_context(|| format!("Failed to write temp file {}",tmp.display()))?;
+    fs::rename(&tmp, path)
+        .with_context(|| format!("Failed to updated {}",path.display()))?;
     Ok(())
 }
