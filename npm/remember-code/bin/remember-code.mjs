@@ -5,9 +5,9 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 
 const PLATFORM_PACKAGES = {
-    "win32-x64": { pkg: "remember-code-win32-x64",bin: "bin/remember-code.exe" },
-    "darwin-arm64": { pkg: "remember-code-darwin-arm64", bin: "bin/remember-code" },
-    "linux-x64": { pkg: "remember-code-linux-x64", bin: "bin/remember-code" },
+    "win32-x64": { pkg: "@purujeet/remember-code-win32-x64",bin: "bin/remember-code.exe" },
+    "darwin-arm64": { pkg: "@purujeet/remember-code-darwin-arm64", bin: "bin/remember-code" },
+    "linux-x64": { pkg: "@purujeet/remember-code-linux-x64", bin: "bin/remember-code" },
 };
 
 const key = `${process.platform}-${process.arch}`;

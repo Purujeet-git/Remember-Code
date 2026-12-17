@@ -105,9 +105,9 @@ jobs:
 
             const version = process.argv[1];
             const targets = [
-              { pkg: "remember-code-win32-x64", os: "win32", cpu: "x64", artifact: "bin-remember-code-windows-x86_64", bin: "remember-code.exe" },
-              { pkg: "remember-code-darwin-arm64", os: "darwin", cpu: "arm64", artifact: "bin-remember-code-macos-aarch64", bin: "remember-code" },
-              { pkg: "remember-code-linux-x64", os: "linux", cpu: "x64", artifact: "bin-remember-code-linux-x86_64", bin: "remember-code" },
+              { pkg: "@purujeet/remember-code-win32-x64", os: "win32", cpu: "x64", artifact: "bin-remember-code-windows-x86_64", bin: "remember-code.exe" },
+              { pkg: "@purujeet/remember-code-darwin-arm64", os: "darwin", cpu: "arm64", artifact: "bin-remember-code-macos-aarch64", bin: "remember-code" },
+              { pkg: "@purujeet/remember-code-linux-x64", os: "linux", cpu: "x64", artifact: "bin-remember-code-linux-x86_64", bin: "remember-code" },
             ];
 
             for (const t of targets) {
@@ -125,7 +125,7 @@ jobs:
                 version,
                 description: `Prebuilt ${t.os}/${t.cpu} binary for remember-code`,
                 license: "MIT",
-                repository: { type: "git", url: "https://github.com/Purujeet-git/Remember-Code.git" },
+                repository: { type: "git", url: "git+https://github.com/Purujeet-git/Remember-Code.git" },
                 os: [t.os],
                 cpu: [t.cpu],
                 files: ["bin/"],

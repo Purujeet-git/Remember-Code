@@ -35,8 +35,8 @@
         "node": ">=18"
     },
     "optionalDependencies": {
-        "remember-code-win32-x64":"0.2.1",
-        "remember-code-darwin-arm64":"0.2.1",
-        "remember-code-linux-x64":"0.2.1"
+        "@purujeet/remember-code-win32-x64":"0.2.1",
+        "@purujeet/remember-code-darwin-arm64":"0.2.1",
+        "@purujeet/remember-code-linux-x64":"0.2.1"
     }
 }
