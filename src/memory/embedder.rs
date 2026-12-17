@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Result, anyhow};
-use fastembed::{EmbeddingModel, InitOptions, TextEmbedding, TextInitOptions};
+use fastembed::{EmbeddingModel, TextEmbedding, TextInitOptions};
 
 pub struct Embedder {
     model: TextEmbedding,
@@ -24,7 +24,7 @@ impl Embedder {
         let _ = std::fs::create_dir_all(&cache_dir);
 
         let model = TextEmbedding::try_new(
-            InitOptions::new(EmbeddingModel::AllMiniLML6V2) // match your existing model variant
+            TextInitOptions::new(EmbeddingModel::AllMiniLML6V2) // match your existing model variant
                 .with_cache_dir(cache_dir)
                 .with_show_download_progress(show_progress),
         )?;
