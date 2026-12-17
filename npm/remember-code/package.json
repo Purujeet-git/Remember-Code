@@ -1,0 +1,42 @@
+{
+    "name":"remember-code",
+    "version":"0.2.1",
+    "type": "module",
+    "description": "Local-first procedural memory engine and MCP server for AI coding agents powered by sqlite-vec and fastembed",
+    "license":"MIT",
+    "repository": {
+        "type":"git",
+        "url":"https://github.com/Purujeet-git/Remember-Code.git"
+    },
+    "homepage": "https://github.com/Purujeet-git/Remember-Code#readme",
+    "bugs": {
+        "url":"https://github.com/Purujeet-git/Remember-Code/issues"
+    },
+    "keywords": [
+        "mcp",
+        "model-context-protocol",
+        "claude-code",
+        "antigravity",
+        "cursor",
+        "ai",
+        "memory",
+        "sqlite-vec",
+        "cli"
+    ],
+    "bin":{
+        "remember-code":"./bin/remember-code.mjs"
+    },
+    "files":[
+        "bin/",
+        "README.md",
+        "LICENSE"
+    ],
+    "engines": {
+        "node": ">=18"
+    },
+    "optionalDependencies": {
+        "remember-code-win32-x64":"0.2.1",
+        "remember-code-darwin-arm64":"0.2.1",
+        "remember-code-linux-x64":"0.2.1"
+    }
+}

@@ -68,3 +68,81 @@ jobs:
           files: |
             ${{ matrix.asset }}.${{ matrix.archive }}
           generate_release_notes: true
+
+      - name: Upload binary artifact for npm
+        uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.asset }}
+          path: target/${{ matrix.target }}/release/remember-code${{ matrix.ext }}
+
+  publish-npm:
+    name: Publish to npm
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with: 
+          node-versions: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Download compiled binaries
+        uses: actions/download-artifact@v4
+        with:
+          path: npm-artifacts
+
+      - name: Publish platform binary packages
+        env:
+          NODE_AUTH_TOKENS: ${{ secrets.NPM_TOKEN }}  
+        run: | 
+          VERSION="${GITHUB_REF_NAME#v}"
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const { execFileSync } = require("node:child_process");
+
+            const version = process.argv[1];
+            const targets = [
+              { pkg: "remember-code-win32-x64",os:"win32",cpu:"x64",artifact:"bin remember-code-windows-x86_64",bin:"remember-code.exe" },
+              { pkg: "remember-code-darwin-arm64", os: "darwin", cpu: "arm64", artifact: "bin-remember-code-macos-aarch64", bin: "remember-code" },
+              { pkg: "remember-code-linux-x64", os: "linux", cpu: "x64", artifact: "bin-remember-code-linux-x86_64",bin: "remember-code" },
+            ];
+
+            for (const t of targets) {
+              const dir = path.join("npm-stage",t.pkg);
+              const binDir = path.join(dir, "bin");
+              fs.mkdirSync(binDir, { recursive:true });
+
+              const src = path.join("npm-artifacts",t.artifact, t.bin);
+              const dst = path.join(binDir,t.bin);
+              fs.copyFileSync(src, dst);
+              if (!t.bin.endsWith(".exe")) fs.chmodSync(dst, 0o755);
+
+              const pkgJson = {
+                name: t.pkg,
+                version,
+                description: `Prebuilt ${t.os}/${t.cpu} binary for remember-code`,
+                license: "MIT",
+                reposiory: { type: "git", url: "https://github.com/Purujeet-git/Remember-Code.git"},
+                os: [t.os],
+                cpu: [t.cpu],
+                files: ["bin/"]
+              };
+              fs.writeFileSync(path.join(dir,"package.json"), JSON.stringify(pkgJson,null,2) + "\n");
+              execFileSync("npm",["publish","--access","public"],{cwd:dir,stdio:"inherit"});
+            }
+
+            // Sync wrapper package version + docs and publish
+            const wrapperDir = path.join("npm","remember-code");
+            const wrapperPkgPath = path.join(wrapperDir,"package.json");
+            const wrapperPkg = JSON.parse(fs.readFileSync(wrapperPkgPath,"utf8"));
+            wrapperPkg.version = version;
+            for (const dep of Object.keys(wrapperPkg.optionalDependencies)) {
+              wrapperPkg.optionalDependencies[dep] = version;
+            }
+            fs.writeFileSync(wrapperPkgPath,JSON.stringify(wrapperPkg,null,2) + "\n");
+            fs.copyFileSync("README.md",path.join(wrapperDir,"README.md"));
+            fs.copyFileSync("LICENSE",path.join(wrapperDir,"LICENSE"));
+            execFileSync("npm",["publish","--access","public"],{cwd:wrapperDir, stdio:"inherit" });
+          ' "$VERSION"

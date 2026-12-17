@@ -1,6 +1,6 @@
 [package]
 name = "remember-code"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "Local-first procedural memory engine and MCP server for AI coding agents powered by sqlite-vec and fastembed"
 license = "MIT"
@@ -16,6 +16,7 @@ exclude = [
     ".fastembed_cache/",
     "*.db",
     "*.db-*",
+    "npm/"
 ]
 
 

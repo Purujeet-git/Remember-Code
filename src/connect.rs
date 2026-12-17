@@ -168,6 +168,17 @@ pub fn is_client_detected(client: McpClient) -> bool {
 pub fn connect_client(client: McpClient, local:bool) -> Result<PathBuf> {
     let path = config_path(client,local)?;
     let exe_path = std::env::current_exe().context("Could not resolve remember-code executable path")?;
+    let exe_str = exe_path.to_string_lossy();
+    if exe_str.contains("_npx") || exe_str.contains("npm-cache") {
+        static WARNED: std::sync::Once = std::sync::Once::new();
+        WARNED.call_once(|| {
+            eprintln!(
+                "[Warning] Running `connect` via ephemeral `npx` cache ({exe_str}).\n\
+                For a permanent MCP path, install globally first:\n\
+                \tnpm install -g remember-code && remember-code connect"
+            );
+        });
+    }
     connect_to_path(&path, &exe_path)?;
     Ok(path)
 }
