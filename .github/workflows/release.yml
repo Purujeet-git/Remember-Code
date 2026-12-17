@@ -110,7 +110,24 @@ jobs:
               { pkg: "@purujeet/remember-code-linux-x64", os: "linux", cpu: "x64", artifact: "bin-remember-code-linux-x86_64", bin: "remember-code" },
             ];
 
+            function isAlreadyPublished(pkg, ver) {
+              try {
+                const out = execFileSync("npm", ["view", `${pkg}@${ver}`, "version"], {
+                  encoding: "utf8",
+                  stdio: ["ignore", "pipe", "ignore"],
+                }).trim();
+                return out === ver;
+              } catch {
+                return false;
+              }
+            }
+
             for (const t of targets) {
+              if (isAlreadyPublished(t.pkg, version)) {
+                console.log(`Skipping ${t.pkg}@${version} (already published)`);
+                continue;
+              }
+
               const dir = path.join("npm-stage", t.pkg);
               const binDir = path.join(dir, "bin");
               fs.mkdirSync(binDir, { recursive: true });
@@ -138,12 +155,22 @@ jobs:
             const wrapperDir = path.join("npm", "remember-code");
             const wrapperPkgPath = path.join(wrapperDir, "package.json");
             const wrapperPkg = JSON.parse(fs.readFileSync(wrapperPkgPath, "utf8"));
+            if (isAlreadyPublished(wrapperPkg.name, version)) {
+              console.log(`Skipping ${wrapperPkg.name}@${version} (already published)`);
+              process.exit(0);
+            }
+
             wrapperPkg.version = version;
             for (const dep of Object.keys(wrapperPkg.optionalDependencies)) {
               wrapperPkg.optionalDependencies[dep] = version;
             }
             fs.writeFileSync(wrapperPkgPath, JSON.stringify(wrapperPkg, null, 2) + "\n");
-            fs.copyFileSync("README.md", path.join(wrapperDir, "README.md"));
-            fs.copyFileSync("LICENSE", path.join(wrapperDir, "LICENSE"));
+
+            const rootFiles = fs.readdirSync(".");
+            const readmeFile = rootFiles.find((f) => f.toLowerCase() === "readme.md");
+            const licenseFile = rootFiles.find((f) => f.toLowerCase() === "license");
+            if (readmeFile) fs.copyFileSync(readmeFile, path.join(wrapperDir, "README.md"));
+            if (licenseFile) fs.copyFileSync(licenseFile, path.join(wrapperDir, "LICENSE"));
+
             execFileSync("npm", ["publish", "--access", "public"], { cwd: wrapperDir, stdio: "inherit" });
           ' "$VERSION"

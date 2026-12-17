@@ -6,7 +6,7 @@
     "license":"MIT",
     "repository": {
         "type":"git",
-        "url":"https://github.com/Purujeet-git/Remember-Code.git"
+        "url":"git+https://github.com/Purujeet-git/Remember-Code.git"
     },
     "homepage": "https://github.com/Purujeet-git/Remember-Code#readme",
     "bugs": {
