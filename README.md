@@ -163,6 +163,7 @@ remember-code disconnect --all
 | :--- | :--- | :--- | :--- | :--- |
 | **Google Antigravity** | `antigravity` | `~/.gemini/config/mcp_config.json` | `.agents/mcp_config.json` | `~/.gemini/GEMINI.md` / `./GEMINI.md` |
 | **Claude Code** | `claude-code` | `~/.claude.json` *(or `$CLAUDE_CONFIG_DIR/.claude.json`)* | `.mcp.json` | `~/.claude/CLAUDE.md` / `./CLAUDE.md` |
+| **GitHub Copilot** | `copilot` | `~/.copilot/mcp-config.json` *(or `$COPILOT_HOME/mcp-config.json`)* | `.mcp.json` | `~/.copilot/copilot-instructions.md` / `.github/copilot-instructions.md` |
 | **Cursor** | `cursor` | `~/.cursor/mcp.json` | `.cursor/mcp.json` | — |
 | **Claude Desktop** | `claude` | OS config dir `Claude/claude_desktop_config.json` | *(Global only)* | — |
 | **Windsurf** | `windsurf` | `~/.codeium/windsurf/mcp_config.json` | *(Global only)* | — |
