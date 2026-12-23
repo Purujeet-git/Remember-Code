@@ -3,10 +3,10 @@ use dirs::config_dir;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
-use std::path:: PathBuf;
+use std::path::PathBuf;
 
-#[derive(Debug,Clone,Copy,PartialEq, Eq)]
-pub enum LargeRepoDecision{
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LargeRepoDecision {
     IncludeAllCode,
     DistillInstead,
     Skip,
@@ -19,10 +19,16 @@ pub fn prompt_large_repo_choice(
     est_secs: u64,
 ) -> Result<LargeRepoDecision> {
     println!("\n⚠️  Large Repository Detected: {repo_name}");
-    println!("  • Size & Time:    {file_count} source files (~{est_chunks} vector chunks, ~{est_secs}s)");
+    println!(
+        "  • Size & Time:    {file_count} source files (~{est_chunks} vector chunks, ~{est_secs}s)"
+    );
     println!("  • Context Impact: Adds a large block of vectors to memory.db, which can use more");
-    println!("                    context tokens and surface repo-specific code during global recall.");
-    println!("  • Company/Team:   If this is a company or primary codebase whose conventions must be");
+    println!(
+        "                    context tokens and surface repo-specific code during global recall."
+    );
+    println!(
+        "  • Company/Team:   If this is a company or primary codebase whose conventions must be"
+    );
     println!("                    followed strictly, indexing all code makes sense.");
     println!("\nHow should remember-code handle {repo_name}?");
     println!("  1) Index all code anyway       (Full direct-to-vector)");
@@ -54,16 +60,30 @@ pub fn db_path() -> Result<PathBuf> {
         let trimmed = custom.trim();
         if !trimmed.is_empty() {
             let path = PathBuf::from(trimmed);
-            if let Some(parent) = path.parent() {
-                if !parent.as_os_str().is_empty() {
-                    fs::create_dir_all(parent)?;
-                }
+            if let Some(parent) = path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                fs::create_dir_all(parent)?;
             }
             return Ok(path);
         }
     }
-    let dir = config_dir().ok_or_else(|| anyhow!("Could not find config directory"))?;
-    Ok(dir.join("memory.db"))
+    let target = app_dir()?.join("memory.db");
+    if !target.exists()
+        && let Some(legacy_dir) = config_dir()
+    {
+        let legacy = legacy_dir.join("memory.db");
+        if legacy != target && legacy.exists() {
+            fs::copy(&legacy, &target)?;
+            eprintln!(
+                "[remember-code] Migrated database from {} to {}",
+                legacy.display(),
+                target.display()
+            );
+        }
+    }
+
+    Ok(target)
 }
 
 pub fn session_path() -> Result<PathBuf> {
@@ -102,16 +122,16 @@ pub fn upsert_env_vars(entries: &[(&str, &str)]) -> Result<PathBuf> {
         }
     }
 
-    for (k,v) in entries {
+    for (k, v) in entries {
         if v.trim().is_empty() {
             map.remove(*k);
-        }else{
+        } else {
             map.insert((*k).to_string(), v.trim().to_string());
         }
     }
 
     let mut out = String::new();
-    for (k,v) in &map {
+    for (k, v) in &map {
         out.push_str(&format!("{k}={v}\n"));
     }
 
@@ -119,7 +139,6 @@ pub fn upsert_env_vars(entries: &[(&str, &str)]) -> Result<PathBuf> {
     dotenvy::from_path_override(&path).ok();
     Ok(path)
 }
-
 
 fn prompt_input(label: &str, default: Option<&str>) -> Result<String> {
     match default {
@@ -158,52 +177,65 @@ pub fn ensure_configured() -> Result<()> {
     Ok(())
 }
 
-pub fn prompt_github_setup() -> Result<(String,Option<String>)> {
+pub fn prompt_github_setup() -> Result<(String, Option<String>)> {
     load_env();
     let existing_user = std::env::var("GITHUB_USERNAME").unwrap_or_default();
     let existing_token = std::env::var("GITHUB_TOKEN").ok();
 
     let username = prompt_input(
         "Github username",
-        if existing_user.is_empty() {None} else {Some(existing_user.as_str())},
+        if existing_user.is_empty() {
+            None
+        } else {
+            Some(existing_user.as_str())
+        },
     )?;
 
     let token_hint = if existing_token.is_some() {
         "Github Personal Access Token (Enter to keep existing, or paste new)"
-    }else{
+    } else {
         "Github Personal Access Token (optional, press Enter to skip for public repos)"
     };
 
-    let token_input = prompt_input(token_hint,None)?;
+    let token_input = prompt_input(token_hint, None)?;
 
     let final_token = if token_input.is_empty() {
         existing_token
-    }else{
+    } else {
         Some(token_input)
     };
 
     let token_val = final_token.as_deref().unwrap_or("");
     let path = upsert_env_vars(&[
-        ("GITHUB_USERNAME",username.trim()),
-        ("GITHUB_TOKEN",token_val),
+        ("GITHUB_USERNAME", username.trim()),
+        ("GITHUB_TOKEN", token_val),
     ])?;
 
-    println!("Saved Github settings to {}\n",path.display());
-    Ok((username,final_token))
+    println!("Saved Github settings to {}\n", path.display());
+    Ok((username, final_token))
 }
 
 pub fn prompt_index_mode() -> Result<bool> {
     println!("\nHow would you like to index the selected repositores?");
-    println!("   1) Distilled Playbooks       (Fast - 1-3 compact architechtural summaries per repo)");
-    println!("   2) All code Direct-to-Vector (Slow - embeds every source file chunk directly, 0 LLM tokens)");
+    println!(
+        "   1) Distilled Playbooks       (Fast - 1-3 compact architechtural summaries per repo)"
+    );
+    println!(
+        "   2) All code Direct-to-Vector (Slow - embeds every source file chunk directly, 0 LLM tokens)"
+    );
     let mode = prompt_input("Select mode [1-2]", Some("1"))?;
     Ok(mode.trim() == "2")
 }
 
-pub  fn prompt_confirm_raw() -> Result<bool> {
+pub fn prompt_confirm_raw() -> Result<bool> {
     let confirm = prompt_input(
-        "\nThis will take time. Proceed with full-code vector indexing?[y/N]", Some("N"),)?;
-        Ok(matches!(confirm.trim().to_lowercase().as_str(),"y" | "yes"))
+        "\nThis will take time. Proceed with full-code vector indexing?[y/N]",
+        Some("N"),
+    )?;
+    Ok(matches!(
+        confirm.trim().to_lowercase().as_str(),
+        "y" | "yes"
+    ))
 }
 
 pub fn run_setup_wizard() -> Result<bool> {
@@ -236,7 +268,7 @@ pub fn run_setup_wizard() -> Result<bool> {
             None,
         ),
         "5" => {
-              println!("\nEnter the root API endpoint that supports /chat/completions.");
+            println!("\nEnter the root API endpoint that supports /chat/completions.");
             println!("Example: https://api.together.xyz/v1 or http://localhost:1234/v1");
             let url = prompt_input("Base URL", None)?;
             ("Custom", url, "", Some("Paste your API Key"))
@@ -268,17 +300,11 @@ pub fn run_setup_wizard() -> Result<bool> {
         ("LLM_MODEL", &model),
     ])?;
 
-    let env_contents =
-        format!("LLM_BASE_URL={base_url}\nLLM_API_KEY={api_key}\nLLM_MODEL={model}\n");
-
-    
-    fs::write(&path, env_contents)?;
     println!("\nSaved configuration to {}\n", path.display());
 
-    dotenvy::from_path_override(path).ok();
     let connect_gh = prompt_input(
         "Connect GitHub now to import reference projects as playbooks? [y/N]",
         Some("N"),
     )?;
-    Ok(matches!(connect_gh.to_lowercase().as_str(),"y"|"yes"))
+    Ok(matches!(connect_gh.to_lowercase().as_str(), "y" | "yes"))
 }

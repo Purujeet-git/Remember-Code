@@ -1,17 +1,15 @@
-use crate::memory::MemoryEngine;
+use crate::memory::{HIT_THRESHOLD, MemoryEngine};
 use crate::models::Playbook;
 use anyhow::{Result, anyhow};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-const HIT_THRESHOLD: f64 = 1.15;
-
-#[derive(Debug,Deserialize)]
+#[derive(Debug, Deserialize)]
 struct ForgetRepoArgs {
-    repo:String,
+    repo: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -24,16 +22,15 @@ struct JsonRpcRequest {
     params: Value,
 }
 
-#[derive(Debug,Deserialize)]
+#[derive(Debug, Deserialize)]
 struct RecallArgs {
-    query:String,
-    top_k:Option<usize>,
+    query: String,
+    top_k: Option<usize>,
     /// Optional repository filter (e.g. "owner/repo" or "repo") to restrict recall to one codebase
     repo: Option<String>,
     /// Optional comma-seperated stack/tag filter (e.g. "rust","python","fastapi","nextjs")
     stack: Option<String>,
 }
-
 
 #[derive(Debug, Deserialize)]
 struct SavePlaybookArgs {
@@ -56,11 +53,11 @@ struct UpdatePlaybookArgs {
     gotchas: Vec<String>,
 }
 
-#[derive(Debug,Deserialize)]
-struct IndexGithubRepoCodeArgs{
-    repo:String,
+#[derive(Debug, Deserialize)]
+struct IndexGithubRepoCodeArgs {
+    repo: String,
     #[serde(default)]
-    confirm:bool,
+    confirm: bool,
     ///Optional cap:Automatically skip repo if source files exceed this number  (e.g. 250)
     #[serde(default)]
     max_files: Option<usize>,
@@ -71,23 +68,21 @@ struct ForgetArgs {
     id: i64,
 }
 
-
-
-#[derive(Debug,Deserialize)]
+#[derive(Debug, Deserialize)]
 struct SaveGithubConfigArgs {
-    username:String,
+    username: String,
     token: Option<String>,
 }
 
-#[derive(Debug,Deserialize)]
+#[derive(Debug, Deserialize)]
 struct ListGithubReposArgs {
     username: Option<String>,
 }
 
-#[derive(Debug,Deserialize)]
+#[derive(Debug, Deserialize)]
 struct InspectGithubRepoArgs {
     /// Repository slug like "owner/repo", repo name (if GITHUB_USERNAME is set), or GitHub URL
-    repo:String,
+    repo: String,
 }
 
 pub async fn run() -> Result<()> {
@@ -163,7 +158,7 @@ pub async fn run() -> Result<()> {
 
 async fn with_engine<F, T>(
     state: &Arc<Mutex<Option<MemoryEngine>>>,
-    db_path: &PathBuf,
+    db_path: &Path,
     f: F,
 ) -> Result<T>
 where
@@ -171,7 +166,7 @@ where
     T: Send + 'static,
 {
     let state = Arc::clone(state);
-    let db_path = db_path.clone();
+    let db_path = db_path.to_path_buf();
 
     tokio::task::spawn_blocking(move || {
         let mut guard = state
@@ -190,7 +185,7 @@ where
 
 async fn handle_tool_call(
     state: &Arc<Mutex<Option<MemoryEngine>>>,
-    db_path: &PathBuf,
+    db_path: &Path,
     params: Value,
 ) -> Value {
     let tool_name = params
@@ -215,7 +210,7 @@ async fn handle_tool_call(
             };
             let filter_for_closure = filter.clone();
 
-            // let repo_filter = parsed 
+            // let repo_filter = parsed
             //     .repo
             //     .as_deref()
             //     .map(str::trim)
@@ -229,7 +224,8 @@ async fn handle_tool_call(
             // };
 
             match with_engine(state, db_path, move |engine| {
-                let mut matches = engine.recall_filtered(&parsed.query, top_k, &filter_for_closure)?;
+                let mut matches =
+                    engine.recall_filtered(&parsed.query, top_k, &filter_for_closure)?;
 
                 let hit_ids: Vec<i64> = matches
                     .iter()
@@ -247,14 +243,13 @@ async fn handle_tool_call(
                 }
 
                 Ok(matches)
-
             })
             .await
             {
                 Ok(matches) if matches.is_empty() => {
                     if filter.is_empty() {
                         tool_ok("No matching playbooks found.")
-                    }else{
+                    } else {
                         tool_ok(format!(
                             "No matching playbooks found for filters (repo: {}, stack: {}). Try broadening or removing filters.",
                             filter.repo.as_deref().unwrap_or("any"),
@@ -298,7 +293,6 @@ async fn handle_tool_call(
             }
         }
 
-
         "save_playbook" => {
             let parsed: SavePlaybookArgs = match serde_json::from_value(args) {
                 Ok(a) => a,
@@ -331,17 +325,18 @@ async fn handle_tool_call(
             let env_user = std::env::var("GITHUB_USERNAME").ok();
             let env_token = std::env::var("GITHUB_TOKEN").ok();
 
-            let (owner,repo_name) = 
-                match crate::github::parse_repo_slug(&parsed.repo, env_user.as_deref()){
+            let (owner, repo_name) =
+                match crate::github::parse_repo_slug(&parsed.repo, env_user.as_deref()) {
                     Ok(pair) => pair,
                     Err(e) => return tool_error(e.to_string()),
                 };
 
-
-            let preview = 
-                match crate::github::preview_repo_code(&owner, &repo_name, env_token.as_deref()).await {
+            let preview =
+                match crate::github::preview_repo_code(&owner, &repo_name, env_token.as_deref())
+                    .await
+                {
                     Ok(p) => p,
-                    Err(e) => return tool_error(format!("Failed to scan repo: {e}")), 
+                    Err(e) => return tool_error(format!("Failed to scan repo: {e}")),
                 };
 
             if preview.file_paths.is_empty() {
@@ -351,14 +346,14 @@ async fn handle_tool_call(
                 ));
             }
 
-            if let Some(limit) = parsed.max_files {
-                if preview.file_paths.len() > limit {
-                    return tool_ok(format!(
-                        "SKIPPED `{}`: repository has {} source files, which exceeds max_files ({limit}).",
-                        preview.repo.full_name,
-                        preview.file_paths.len()
-                    ));
-                }
+            if let Some(limit) = parsed.max_files
+                && preview.file_paths.len() > limit
+            {
+                return tool_ok(format!(
+                    "SKIPPED `{}`: repository has {} source files, which exceeds max_files ({limit}).",
+                    preview.repo.full_name,
+                    preview.file_paths.len()
+                ));
             }
 
             if !parsed.confirm {
@@ -384,13 +379,14 @@ async fn handle_tool_call(
             }
 
             let repo_slug = preview.repo.full_name.clone();
-            let result = 
-                match crate::github::fetch_all_repo_playbooks(&preview, env_token.as_deref()).await {
+            let result =
+                match crate::github::fetch_all_repo_playbooks(&preview, env_token.as_deref()).await
+                {
                     Ok(r) => r,
                     Err(e) => return tool_error(format!("Failed fetching files: {e}")),
                 };
 
-            let prefix = format!("[Code] {repo_slug}");
+            let prefix = format!("[Code] {repo_slug}:");
             let playbooks = result.playbooks;
             let files_indexed = result.files_indexed;
             let files_skipped = result.files_skipped;
@@ -399,14 +395,14 @@ async fn handle_tool_call(
             match with_engine(state, db_path, move |engine| {
                 let removed = engine.forget_by_prefix(&prefix)?;
                 let saved = engine.save_playbooks_batch(&playbooks)?;
-                Ok((removed,saved))
-            }) 
+                Ok((removed, saved))
+            })
             .await
             {
-                Ok((removed,saved)) => {
+                Ok((removed, saved)) => {
                     let rl_note = if rate_limited {
                         " (stopped early due to Github API rate limit: partial progress saved)"
-                    }else{
+                    } else {
                         ""
                     };
                     tool_ok(format!(
@@ -506,7 +502,6 @@ async fn handle_tool_call(
             }
         }
 
-
         "forget_github_repo" => {
             crate::config::load_env();
             let parsed: ForgetRepoArgs = match serde_json::from_value(args) {
@@ -515,7 +510,7 @@ async fn handle_tool_call(
             };
 
             let env_user = std::env::var("GITHUB_USERNAME").ok();
-            let (owner,repo_name) =
+            let (owner, repo_name) =
                 match crate::github::parse_repo_slug(&parsed.repo, env_user.as_deref()) {
                     Ok(pair) => pair,
                     Err(e) => return tool_error(e.to_string()),
@@ -524,15 +519,18 @@ async fn handle_tool_call(
             let slug = format!("{owner}/{repo_name}");
             let prefix = format!("[Code] {slug}:");
 
-            match with_engine(state, db_path, move |engine| engine.forget_by_prefix(&prefix)).await {
+            match with_engine(state, db_path, move |engine| {
+                engine.forget_by_prefix(&prefix)
+            })
+            .await
+            {
                 Ok(0) => tool_ok(format!("No indexed code chunks found for `{slug}`.")),
-                Ok(removed) =>  {
-                    tool_ok(format!("Removed {removed} indexed code chunks for `{slug}`."))
-                }
+                Ok(removed) => tool_ok(format!(
+                    "Removed {removed} indexed code chunks for `{slug}`."
+                )),
                 Err(e) => tool_error(format!("Failed to remove repo chunks: {e}")),
             }
         }
-        
 
         "save_github_config" => {
             let parsed: SaveGithubConfigArgs = match serde_json::from_value(args) {
@@ -542,8 +540,8 @@ async fn handle_tool_call(
 
             let token_str = parsed.token.as_deref().unwrap_or("");
             match crate::config::upsert_env_vars(&[
-                ("GITHUB_USERNAME",parsed.username.trim()),
-                ("GITHUB_TOKEN",token_str),
+                ("GITHUB_USERNAME", parsed.username.trim()),
+                ("GITHUB_TOKEN", token_str),
             ]) {
                 Ok(_) => tool_ok(format!(
                     "Saved Github username '{}' to ~/.remember_code/.env.",
@@ -555,12 +553,11 @@ async fn handle_tool_call(
 
         "list_github_repos" => {
             crate::config::load_env();
-            let parsed: ListGithubReposArgs = serde_json::from_value(args)
-                .unwrap_or(ListGithubReposArgs { username: None });
+            let parsed: ListGithubReposArgs =
+                serde_json::from_value(args).unwrap_or(ListGithubReposArgs { username: None });
             let env_user = std::env::var("GITHUB_USERNAME").ok();
             let env_token = std::env::var("GITHUB_TOKEN").ok();
             let target_user = parsed.username.or(env_user);
-
 
             match crate::github::list_repos(target_user.as_deref(), env_token.as_deref()).await {
                 Ok(repos) if repos.is_empty() => {
@@ -571,10 +568,10 @@ async fn handle_tool_call(
                     let mut out = String::from(
                         "Available Github Repositories (ask the user which ones they want to use as reference playbooks):\n\n",
                     );
-                    for(idx, r) in repos.iter().enumerate() {
+                    for (idx, r) in repos.iter().enumerate() {
                         let lang = r.language.as_deref().unwrap_or("Unknown");
                         let desc = r.description.as_deref().unwrap_or("No description");
-                        let vis = if r.private{"private"} else {"public"};
+                        let vis = if r.private { "private" } else { "public" };
                         out.push_str(&format!(
                             "{}. **{}** (`{}`| {}) - {}\n",
                             idx + 1,
@@ -601,13 +598,13 @@ async fn handle_tool_call(
             let env_user = std::env::var("GITHUB_USERNAME").ok();
             let env_token = std::env::var("GITHUB_TOKEN").ok();
 
-            let(owner,repo_name) =
-                match crate::github::parse_repo_slug(&parsed.repo,env_user.as_deref()){
+            let (owner, repo_name) =
+                match crate::github::parse_repo_slug(&parsed.repo, env_user.as_deref()) {
                     Ok(pair) => pair,
                     Err(e) => return tool_error(e.to_string()),
                 };
-            
-            match crate::github::fetch_repo_digest(&owner,&repo_name,env_token.as_deref()).await {
+
+            match crate::github::fetch_repo_digest(&owner, &repo_name, env_token.as_deref()).await {
                 Ok(digest) => {
                     let mut out = digest.format_for_prompt();
                     out.push_str(
@@ -766,6 +763,10 @@ fn tool_definitions() -> Value {
                     "confirm": {
                         "type": "boolean",
                         "description": "Set to false (default) to scan and warn the user about time/rate-limits; set to true only after user confirms."
+                    },
+                    "max_files":{
+                        "type":"integer",
+                        "description":"Optionally safety cap: skip indexing if the repository has more source files than this number (e.g. 250)."
                     }
                 },
                 "required": ["repo"]

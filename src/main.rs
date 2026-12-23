@@ -4,9 +4,9 @@ use remember_code::agent::applier::prompt_and_apply;
 use remember_code::agent::distiller::{distill_playbook, load_last_session, save_last_session};
 use remember_code::agent::llm::LlmClient;
 use remember_code::cli::{Cli, Commands};
+use remember_code::memory::HIT_THRESHOLD;
 use remember_code::memory::MemoryEngine;
 use std::fs;
-use remember_code::memory::HIT_THRESHOLD;
 
 async fn run_github_import(
     engine: &mut MemoryEngine,
@@ -94,7 +94,7 @@ async fn run_github_import(
         remember_code::config::prompt_index_mode()?
     };
 
-   let mut raw_queue: Vec<remember_code::github::RepoCodePreview> = Vec::new();
+    let mut raw_queue: Vec<remember_code::github::RepoCodePreview> = Vec::new();
     let mut distill_queue: Vec<(String, String)> = Vec::new();
 
     if use_raw_code {
@@ -106,7 +106,10 @@ async fn run_github_import(
             match remember_code::github::preview_repo_code(owner, repo_name, token.as_deref()).await
             {
                 Ok(p) if p.file_paths.is_empty() => {
-                    println!("  - [{}] Skipping (no indexable source files).", p.repo.full_name);
+                    println!(
+                        "  - [{}] Skipping (no indexable source files).",
+                        p.repo.full_name
+                    );
                 }
                 Ok(p) if p.is_large_repo() => large_previews.push(p),
                 Ok(p) => normal_previews.push(p),
@@ -197,6 +200,7 @@ async fn run_github_import(
     }
 
     if !distill_queue.is_empty() {
+        remember_code::config::ensure_configured()?;
         let llm = LlmClient::from_env();
         for (owner, repo_name) in distill_queue {
             println!("\nInspecting {owner}/{repo_name}...");
@@ -249,7 +253,9 @@ async fn main() -> Result<()> {
                     .collect();
                 if detected.is_empty() {
                     println!("No supported MCP clients detected automatically.");
-                    println!("Run `remember-code connect antigravity` (or cursor, claude, windsurf) explicitly.");
+                    println!(
+                        "Run `remember-code connect antigravity` (or cursor, claude-code, copilot, claude, windsurf) explicitly."
+                    );
                     return Ok(());
                 }
                 detected
@@ -259,32 +265,41 @@ async fn main() -> Result<()> {
         for target in targets {
             let path = remember_code::connect::connect_client(target, local)?;
 
-            println!("[Connected] {} -> {}",target.display_name(), path.display());
+            println!(
+                "[Connected] {} -> {}",
+                target.display_name(),
+                path.display()
+            );
 
-            if let Some(md_path) = remember_code::connect::sync_client_instructions(target, local)? {
-                println!("[Instructions] Updated {}",md_path.display());
+            if let Some(md_path) = remember_code::connect::sync_client_instructions(target, local)?
+            {
+                println!("[Instructions] Updated {}", md_path.display());
             }
-            println!("  Next: {}",target.reload_hint());
+            println!("  Next: {}", target.reload_hint());
         }
-        return  Ok(());
+        return Ok(());
     }
 
     if let Commands::Disconnect { client, local, all } = cli.command {
-
-        let targets: Vec<remember_code::connect::McpClient> = match (client,all) {
-            (Some(c),_) => vec![c],
+        let targets: Vec<remember_code::connect::McpClient> = match (client, all) {
+            (Some(c), _) => vec![c],
             (None, _) => remember_code::connect::McpClient::all().to_vec(),
         };
 
-
         let mut removed_any = false;
         for target in targets {
-            if let Ok((path,true)) = remember_code::connect::disconnect_client(target, local) {
-                println!("[Disconnected] {} ({})",target.display_name(), path.display());
+            if let Ok((path, true)) = remember_code::connect::disconnect_client(target, local) {
+                println!(
+                    "[Disconnected] {} ({})",
+                    target.display_name(),
+                    path.display()
+                );
                 removed_any = true;
             }
-            if let Ok(Some(md_path)) = remember_code::connect::remove_client_instructions(target, local) {
-                println!("[Instructions] Cleaned {}",md_path.display());
+            if let Ok(Some(md_path)) =
+                remember_code::connect::remove_client_instructions(target, local)
+            {
+                println!("[Instructions] Cleaned {}", md_path.display());
                 removed_any = true;
             }
         }
@@ -294,7 +309,7 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
-    if let Commands::Scan {path}  = cli.command {
+    if let Commands::Scan { path } = cli.command {
         let ctx = match path {
             Some(p) => remember_code::context::scan_directory(std::path::Path::new(&p))?,
             None => remember_code::context::scan_current_dir()?,
@@ -302,46 +317,54 @@ async fn main() -> Result<()> {
 
         if ctx.is_empty() {
             println!("No project context detected (empty or root/home directory).");
-        }else {
-            println!("[Project Context] {}\n",ctx.summary_line());
-            println!("{}",ctx.format_for_prompt());
+        } else {
+            println!("[Project Context] {}\n", ctx.summary_line());
+            println!("{}", ctx.format_for_prompt());
         }
         return Ok(());
     }
 
-    remember_code::config::ensure_configured()?;
-
-
+    remember_code::config::load_env();
 
     let db_path = remember_code::config::db_path()?;
     let mut engine = MemoryEngine::open(db_path)?;
 
     match cli.command {
-        Commands::Config | Commands::Mcp | Commands::Scan { .. } | Commands::Connect { .. } | Commands::Disconnect { .. }=> unreachable!(),
+        Commands::Config
+        | Commands::Mcp
+        | Commands::Scan { .. }
+        | Commands::Connect { .. }
+        | Commands::Disconnect { .. } => unreachable!(),
         Commands::Github { user, repos, raw } => {
             run_github_import(&mut engine, user, repos, raw).await?;
         }
-        
+
         Commands::ForgetAllCode => {
             let removed = engine.forget_by_prefix("[Code] ")?;
             println!("Removed {removed} raw-code chunks across all repositories.");
         }
-        Commands::Ask { prompt, files , stack, repo, no_scan} => {
-            let project_context = if no_scan{
+        Commands::Ask {
+            prompt,
+            files,
+            stack,
+            repo,
+            no_scan,
+        } => {
+            remember_code::config::ensure_configured()?;
+            let project_context = if no_scan {
                 String::new()
-            }else {
+            } else {
                 let ctx = remember_code::context::scan_current_dir()?;
                 if !ctx.is_empty() {
-                    println!("[Project Context] {}",ctx.summary_line());
+                    println!("[Project Context] {}", ctx.summary_line());
                 }
                 ctx.format_for_prompt()
             };
 
-            let filter = remember_code::memory::RecallFilter{repo,stack};
+            let filter = remember_code::memory::RecallFilter { repo, stack };
 
-            let matches = engine.recall_filtered(&prompt,1, &filter)?;
+            let matches = engine.recall_filtered(&prompt, 1, &filter)?;
             let llm = LlmClient::from_env();
-            
 
             let file_format_rule = "\n\nFILE OUTPUT FORMAT:\n\
                 When creating or editing files, wrap each complete file in exact XML tags:\n\
@@ -357,7 +380,9 @@ async fn main() -> Result<()> {
                     }
                     println!(
                         "[Memory Hit: \"{}\" (used {}x) | distance: {:.4}]\n",
-                        m.playbook.title, m.playbook.usage_count+1, m.distance
+                        m.playbook.title,
+                        m.playbook.usage_count + 1,
+                        m.distance
                     );
                     let sys = format!(
                         "You are an expert coding assistant. Adapt this proven playbook directly to the user's request.\n\
@@ -393,7 +418,7 @@ async fn main() -> Result<()> {
 
             let mut full_prompt = if project_context.is_empty() {
                 prompt.clone()
-            }else{
+            } else {
                 format!("{project_context}\n\nTask:\n{prompt}")
             };
 
@@ -418,6 +443,7 @@ async fn main() -> Result<()> {
             println!("\nTip: Run `remember-code save` to store or evolve this playbook.");
         }
         Commands::Save => {
+            remember_code::config::ensure_configured()?;
             let session = load_last_session()?;
             let llm = LlmClient::from_env();
 
@@ -445,10 +471,15 @@ async fn main() -> Result<()> {
             }
         }
 
-        Commands::Export { output, stack, description } => {
+        Commands::Export {
+            output,
+            stack,
+            description,
+        } => {
             let path = std::path::Path::new(&output);
-            let count = remember_code::pack::export_pack(&engine, path, stack.as_deref(), description)?;
-            println!("Exported {count} curated playbooks to {}",path.display());
+            let count =
+                remember_code::pack::export_pack(&engine, path, stack.as_deref(), description)?;
+            println!("Exported {count} curated playbooks to {}", path.display());
         }
 
         Commands::Import { input, overwrite } => {
@@ -468,23 +499,31 @@ async fn main() -> Result<()> {
             let repos = engine.list_indexed_repos()?;
 
             if curated.is_empty() && repos.is_empty() {
-                println!("No playbooks saved yet. Run `ask` then `save`, or `remember-code github`.");
-            }else{
+                println!(
+                    "No playbooks saved yet. Run `ask` then `save`, or `remember-code github`."
+                );
+            } else {
                 if !curated.is_empty() {
                     println!("Curated Playbooks:");
                     for pb in curated {
-                        println!("  [#{}] {} ({}) - used {}x",pb.id.unwrap_or(0),pb.title,pb.stack,pb.usage_count);
+                        println!(
+                            "  [#{}] {} ({}) - used {}x",
+                            pb.id.unwrap_or(0),
+                            pb.title,
+                            pb.stack,
+                            pb.usage_count
+                        );
                     }
                 }
 
                 if !repos.is_empty() {
-                    let total_chunks: usize = repos.iter().map(|(_,c)| *c).sum();
+                    let total_chunks: usize = repos.iter().map(|(_, c)| *c).sum();
                     println!(
                         "\nIndexed Github Repositories ({} repos, {} code vectors):",
                         repos.len(),
                         total_chunks
                     );
-                    for (repo,count) in repos {
+                    for (repo, count) in repos {
                         println!("  - {repo} ({count} chunks)");
                     }
                 }
@@ -496,7 +535,7 @@ async fn main() -> Result<()> {
             println!("Deleted playbook #{id}");
         }
 
-          Commands::ForgetRepo { repo } => {
+        Commands::ForgetRepo { repo } => {
             let env_user = std::env::var("GITHUB_USERNAME").ok();
             let (owner, repo_name) =
                 remember_code::github::parse_repo_slug(&repo, env_user.as_deref())?;
@@ -511,6 +550,5 @@ async fn main() -> Result<()> {
         }
     }
 
-  
     Ok(())
 }

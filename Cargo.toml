@@ -16,7 +16,9 @@ exclude = [
     ".fastembed_cache/",
     "*.db",
     "*.db-*",
-    "npm/"
+    "npm/",
+    ".last_session.json",
+    ".mcp.json"
 ]
 
 

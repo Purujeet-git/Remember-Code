@@ -1,6 +1,6 @@
-use crate::memory::{matches_stack_filter, MemoryEngine};
+use crate::memory::{MemoryEngine, matches_stack_filter};
 use crate::models::Playbook;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -68,10 +68,10 @@ pub fn export_pack(
         playbooks,
     };
 
-    if let Some(parent) = out_path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)?;
-        }
+    if let Some(parent) = out_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
     }
 
     let json = serde_json::to_string_pretty(&pack)?;
@@ -127,7 +127,7 @@ pub fn import_pack(
                         gotchas: item.gotchas,
                         usage_count: existing_pb.usage_count,
                     };
-                    engine.update_playbook(id, &updated)?;
+                    engine.update_playbook_preserving_usage(id, &updated)?;
                     stats.updated += 1;
                 } else {
                     stats.skipped += 1;

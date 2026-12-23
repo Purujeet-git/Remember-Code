@@ -13,7 +13,7 @@ A local-first procedural memory engine, CLI coding assistant, and **Model Contex
 
 ## Quick Install
 
-Prebuilt native binaries are distributed for **Windows (`x86_64`)**, **macOS Apple Silicon (`aarch64`)**, and **Linux (`x86_64`)**. Running `remember-code connect` automatically registers the MCP server in detected clients (**Google Antigravity**, **Claude Code**, **Cursor**, **Claude Desktop**, and **Windsurf**) and syncs recall-first rules into `GEMINI.md` and `CLAUDE.md`.
+Prebuilt native binaries are distributed for **Windows (`x86_64`)**, **macOS Apple Silicon (`aarch64`)**, and **Linux (`x86_64`)**. Running `remember-code connect` automatically registers the MCP server in detected clients (**Google Antigravity**, **Claude Code**,**Github Copilot**, **Cursor**, **Claude Desktop**, and **Windsurf**) and syncs recall-first rules into `GEMINI.md` and `CLAUDE.md`.
 
 ### Option 1: npm (Recommended — Zero Build Tools, No `postinstall` Scripts)
 
@@ -44,24 +44,24 @@ Downloads the latest GitHub Release binary, adds `remember-code` to your `PATH`,
 
 **Windows (PowerShell):**
 ```powershell
-irm [https://raw.githubusercontent.com/Purujeet-git/Remember-Code/main/scripts/install.ps1](https://raw.githubusercontent.com/Purujeet-git/Remember-Code/main/scripts/install.ps1) | iex
+irm https://raw.githubusercontent.com/Purujeet-git/Remember-Code/main/scripts/install.ps1 | iex
 ```
 
 **macOS (Apple Silicon) & Linux (`x86_64`):**
 ```bash
-curl -fsSL [https://raw.githubusercontent.com/Purujeet-git/Remember-Code/main/scripts/install.sh](https://raw.githubusercontent.com/Purujeet-git/Remember-Code/main/scripts/install.sh) | sh
+curl -fsSL https://raw.githubusercontent.com/Purujeet-git/Remember-Code/main/scripts/install.sh | sh
 ```
 
 ### Option 4: Build from Source (Rust 2024 Edition)
 
 ```bash
-git clone [https://github.com/Purujeet-git/Remember-Code.git](https://github.com/Purujeet-git/Remember-Code.git)
+git clone https://github.com/Purujeet-git/Remember-Code.git
 cd Remember-Code
 cargo install --path .
 remember-code connect
 ```
 
-> **API Key Note:** Using `remember-code` as an MCP memory server in Antigravity, Claude Code, Cursor, Claude Desktop, or Windsurf requires **no external LLM API key**. Run `remember-code config` only if you also want to use the standalone `remember-code ask` / `save` CLI assistant or index private GitHub repositories.
+> **API Key Note:** Using `remember-code` as an MCP memory server in Antigravity, Claude Code,Github Copilot, Cursor, Claude Desktop, or Windsurf requires **no external LLM API key**. Run `remember-code config` only if you also want to use the standalone `remember-code ask` / `save` CLI assistant or index private GitHub repositories.
 >
 > *Platform note:* Prebuilt binaries are not published for Intel macOS (`x86_64-apple-darwin`) because `ort-sys` (ONNX Runtime) does not distribute Intel Mac prebuilts.
 
@@ -123,7 +123,7 @@ cargo test --test api_savings_benchmark benchmark_live_llm_api_usage -- --ignore
 - **Two-Tier Knowledge Architecture:**
   - **Curated Playbooks:** Reusable architectural patterns with summaries, template code, gotchas, and automatic `usage_count` tracking (incremented on every strong recall hit where `distance < 1.15`).
   - **Raw GitHub Code Index:** Chunked source code from your GitHub repositories for cross-project lookup.
-- **One-Command MCP Auto-Connect & Agent Rule Syncing:** `remember-code connect` resolves its own absolute binary path (with a built-in warning if invoked from an ephemeral `npx` cache) and atomically patches MCP configs for **Google Antigravity**, **Claude Code**, **Cursor**, **Claude Desktop**, and **Windsurf** without touching existing servers or hitting GUI `$PATH` bugs. For Antigravity and Claude Code, it also injects idempotent, marker-delimited recall-first instructions (`<!-- remember-code:start -->` … `<!-- remember-code:end -->`) into `GEMINI.md` and `CLAUDE.md`—preserving your existing rules and removing only the managed block on `disconnect`.
+- **One-Command MCP Auto-Connect & Agent Rule Syncing:** `remember-code connect` resolves its own absolute binary path (with a built-in warning if invoked from an ephemeral `npx` cache) and atomically patches MCP configs for **Google Antigravity**, **Claude Code**, **Github Copilot**,**Cursor**, **Claude Desktop**, and **Windsurf** without touching existing servers or hitting GUI `$PATH` bugs. For Antigravity and Claude Code, it also injects idempotent, marker-delimited recall-first instructions (`<!-- remember-code:start -->` … `<!-- remember-code:end -->`) into `GEMINI.md` and `CLAUDE.md`—preserving your existing rules and removing only the managed block on `disconnect`.
 - **Multi-Channel Native Binary Distribution:** Install prebuilt Rust executables via **npm** (`optionalDependencies` with zero `postinstall` scripts), **`cargo-binstall`** (`crates.io`), or standalone **PowerShell / Shell** installers—all version-synced through automated GitHub Actions releases.
 - **Scoped Recall Filtering with Alias Normalization:** Filter recall by `--repo` and comma-separated `--stack` tags (`ts` ↔ `typescript`, `rs` ↔ `rust`, `py` ↔ `python`, `nextjs` ↔ `next.js`) with whole-tag matching on short aliases to prevent false positives.
 - **Safe Local Workspace Context Scanner:** Automatically detects project stack, safe manifests (`Cargo.toml`, `package.json`, `pyproject.toml`, `go.mod`, `Dockerfile`), and directory structure while skipping `.env`, dotfiles, secrets, and build artifacts (`target/`, `node_modules/`, `.git/`).
@@ -201,8 +201,11 @@ If you prefer manual setup, add `remember-code` to your client's MCP JSON file:
 | `update_playbook` | Update/evolve an existing playbook by ID. |
 | `list_playbooks` | List curated playbooks (ranked by usage) and indexed repositories. |
 | `forget_playbook` | Delete a playbook by ID. |
+| `forget_github_repo` | Remove all indexed raw-code chunks for a specific GitHub repository. |
+| `save_github_config` | Save GitHub username and optional Personal Access Token to `~/.remember_code/.env`. |
 | `list_github_repos` | List accessible GitHub repositories available for indexing. |
-| `index_github_repo_code` | Fetch, chunk, embed locally, and index a GitHub repository into `sqlite-vec`. |
+| `inspect_github_repo` | Fetch a repo's tree, README, manifests, and key source files for playbook distillation. |
+| `index_github_repo_code` | Fetch, chunk, embed locally, and index a GitHub repository into `sqlite-vec` (supports `confirm` preview and `max_files` cap). |
 
 ---
 

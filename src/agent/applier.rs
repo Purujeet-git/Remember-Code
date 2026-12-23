@@ -13,9 +13,12 @@ fn is_safe_relative_path(path: &Path) -> bool {
     if path.is_absolute() {
         return false;
     }
-    !path
-        .components()
-        .any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
+    !path.components().any(|c| {
+        matches!(
+            c,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        )
+    })
 }
 
 /// Extracts all `<file path="...">...</file>` blocks from the LLM response.
@@ -24,11 +27,15 @@ pub fn parse_file_changes(response: &str) -> Vec<FileChange> {
     let mut rest = response;
 
     while let Some(start_idx) = rest.find("<file ") {
-        let after_file = &rest[&start_idx + "<file ".len()..];
-        let Some(tag_end) = after_file.find(">") else {break;};
+        let after_file = &rest[start_idx + "<file ".len()..];
+        let Some(tag_end) = after_file.find(">") else {
+            break;
+        };
         let attrs = &after_file[..tag_end];
         let after_open = &after_file[tag_end + 1..];
-        let Some(close_idx) = after_open.find("</file>") else { break; };
+        let Some(close_idx) = after_open.find("</file>") else {
+            break;
+        };
 
         let raw_path = attrs
             .trim()
@@ -75,15 +82,19 @@ pub fn parse_file_changes(response: &str) -> Vec<FileChange> {
     }
 
     if !changes.is_empty() {
-        return  changes;
+        return changes;
     }
 
     let mut rest = response;
     while let Some(fence_start) = rest.find("```") {
         let after_fence = &rest[&fence_start + 3..];
-        let Some(line_end) = after_fence.find('\n') else { break; };
+        let Some(line_end) = after_fence.find('\n') else {
+            break;
+        };
         let body_start = &after_fence[line_end + 1..];
-        let Some(fence_end) = body_start.find("```") else { break; };
+        let Some(fence_end) = body_start.find("```") else {
+            break;
+        };
         let block = &body_start[..fence_end];
 
         if let Some(first_nl) = block.find('\n') {
@@ -105,8 +116,6 @@ pub fn parse_file_changes(response: &str) -> Vec<FileChange> {
         rest = &body_start[fence_end + 3..];
     }
 
-
-
     changes
 }
 
@@ -120,7 +129,11 @@ pub fn prompt_and_apply(response: &str) -> Result<usize> {
 
     println!("\nProposed file changes:");
     for change in &changes {
-        let status = if change.path.exists() { "UPDATE" } else { "CREATE" };
+        let status = if change.path.exists() {
+            "UPDATE"
+        } else {
+            "CREATE"
+        };
         println!("  [{status}] {}", change.path.display());
     }
 
@@ -135,10 +148,10 @@ pub fn prompt_and_apply(response: &str) -> Result<usize> {
     }
 
     for change in &changes {
-        if let Some(parent) = change.path.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent)?;
-            }
+        if let Some(parent) = change.path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
         }
         fs::write(&change.path, &change.content)?;
         println!("  Wrote {}", change.path.display());

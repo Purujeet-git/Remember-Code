@@ -1,6 +1,6 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::ValueEnum;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -38,9 +38,15 @@ impl McpClient {
 
     pub fn reload_hint(self) -> &'static str {
         match self {
-            Self::Antigravity => "Click Refresh in Antigravity's MCP Servers menu (or run /mcp in CLI).",
-            Self::ClaudeCode => "Run `claude mcp list` to verify, or `/mcp` inside a Claude Code session.",
-            Self::Copilot => "Open VS Code Command Palette → `Chat: Open Customizations` → MCP Servers, or run `copilot mcp list` in Copilot CLI.",
+            Self::Antigravity => {
+                "Click Refresh in Antigravity's MCP Servers menu (or run /mcp in CLI)."
+            }
+            Self::ClaudeCode => {
+                "Run `claude mcp list` to verify, or `/mcp` inside a Claude Code session."
+            }
+            Self::Copilot => {
+                "Open VS Code Command Palette → `Chat: Open Customizations` → MCP Servers, or run `copilot mcp list` in Copilot CLI."
+            }
             Self::Cursor => "Reload Cursor or toggle MCP Servers in Cursor Settings.",
             Self::Claude => "Restart Claude Desktop to load the server.",
             Self::Windsurf => "Click Refresh in Windsurf's MCP configuration panel.",
@@ -60,10 +66,10 @@ impl McpClient {
 }
 
 fn copilot_home_dir() -> Result<PathBuf> {
-    if let Ok(dir) = std::env::var("COPILOT_HOME") {
-        if !dir.trim().is_empty() {
-            return Ok(PathBuf::from(dir));
-        }
+    if let Ok(dir) = std::env::var("COPILOT_HOME")
+        && !dir.trim().is_empty()
+    {
+        return Ok(PathBuf::from(dir));
     }
     let home = dirs::home_dir().context("Could not resolve home directory")?;
     Ok(home.join(".copilot"))
@@ -89,10 +95,10 @@ pub fn config_path(client: McpClient, local: bool) -> Result<PathBuf> {
     match client {
         McpClient::Antigravity => Ok(home.join(".gemini").join("config").join("mcp_config.json")),
         McpClient::ClaudeCode => {
-            if let Ok(dir) = std::env::var("CLAUDE_CONFIG_DIR") {
-                if !dir.trim().is_empty() {
-                    return Ok(PathBuf::from(dir).join(".claude.json"));
-                }
+            if let Ok(dir) = std::env::var("CLAUDE_CONFIG_DIR")
+                && !dir.trim().is_empty()
+            {
+                return Ok(PathBuf::from(dir).join(".claude.json"));
             }
             Ok(home.join(".claude.json"))
         }
@@ -180,7 +186,11 @@ fn server_entry(client: Option<McpClient>, exe_path: &Path) -> Value {
     }
 }
 
-pub fn connect_client_to_path(client: McpClient, config_file: &Path, exe_path: &Path) -> Result<()> {
+pub fn connect_client_to_path(
+    client: McpClient,
+    config_file: &Path,
+    exe_path: &Path,
+) -> Result<()> {
     write_server_entry(Some(client), config_file, exe_path)
 }
 
@@ -188,7 +198,11 @@ pub fn connect_to_path(config_file: &Path, exe_path: &Path) -> Result<()> {
     write_server_entry(None, config_file, exe_path)
 }
 
-fn write_server_entry(client: Option<McpClient>, config_file: &Path, exe_path: &Path) -> Result<()> {
+fn write_server_entry(
+    client: Option<McpClient>,
+    config_file: &Path,
+    exe_path: &Path,
+) -> Result<()> {
     let mut root = read_json_object(config_file)?;
     let servers = root
         .entry("mcpServers".to_string())
@@ -243,12 +257,12 @@ pub fn disconnect_from_path(config_file: &Path) -> Result<bool> {
     Ok(removed)
 }
 
-fn read_json_object(path: &Path) -> Result<Map<String, Value>>  {
+fn read_json_object(path: &Path) -> Result<Map<String, Value>> {
     if !path.exists() {
         return Ok(Map::new());
     }
-    let raw = fs::read_to_string(path)
-        .with_context(|| format!("Failed to read {}", path.display()))?;
+    let raw =
+        fs::read_to_string(path).with_context(|| format!("Failed to read {}", path.display()))?;
     if raw.trim().is_empty() {
         return Ok(Map::new());
     }
@@ -261,18 +275,17 @@ fn read_json_object(path: &Path) -> Result<Map<String, Value>>  {
 }
 
 fn write_json_atomic(path: &Path, value: &Value) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)?;
-        }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
     }
 
     let pretty = serde_json::to_string_pretty(value)?;
     let tmp = path.with_extension("json.tmp");
     fs::write(&tmp, format!("{pretty}\n"))
         .with_context(|| format!("Failed to write temp config {}", tmp.display()))?;
-    fs::rename(&tmp, path)
-        .with_context(|| format!("Failed to update {}", path.display()))?;
+    fs::rename(&tmp, path).with_context(|| format!("Failed to update {}", path.display()))?;
     Ok(())
 }
 
@@ -289,10 +302,10 @@ pub fn instructions_path(client: McpClient, local: bool) -> Result<Option<PathBu
             if local {
                 return Ok(Some(std::env::current_dir()?.join("CLAUDE.md")));
             }
-            if let Ok(dir) = std::env::var("CLAUDE_CONFIG_DIR") {
-                if !dir.trim().is_empty() {
-                    return Ok(Some(PathBuf::from(dir).join("CLAUDE.md")));
-                }
+            if let Ok(dir) = std::env::var("CLAUDE_CONFIG_DIR")
+                && !dir.trim().is_empty()
+            {
+                return Ok(Some(PathBuf::from(dir).join("CLAUDE.md")));
             }
             let home = dirs::home_dir().context("Could not resolve home directory")?;
             Ok(Some(home.join(".claude").join("CLAUDE.md")))
@@ -375,8 +388,8 @@ pub fn remove_instruction_from_file(path: &Path) -> Result<bool> {
         return Ok(false);
     }
 
-    let existing = fs::read_to_string(path)
-        .with_context(|| format!("Failed to read {}", path.display()))?;
+    let existing =
+        fs::read_to_string(path).with_context(|| format!("Failed to read {}", path.display()))?;
 
     let (Some(start), Some(end)) = (existing.find(MD_START_MARKER), existing.find(MD_END_MARKER))
     else {
@@ -405,17 +418,16 @@ pub fn remove_instruction_from_file(path: &Path) -> Result<bool> {
 }
 
 fn write_text_atomic(path: &Path, content: &str) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)?;
-        }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
     }
 
     let tmp = path.with_extension("md.tmp");
     fs::write(&tmp, content)
         .with_context(|| format!("Failed to write temp file {}", tmp.display()))?;
-    fs::rename(&tmp, path)
-        .with_context(|| format!("Failed to update {}", path.display()))?;
+    fs::rename(&tmp, path).with_context(|| format!("Failed to update {}", path.display()))?;
     Ok(())
 }
 

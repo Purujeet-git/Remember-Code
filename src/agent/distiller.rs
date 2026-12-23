@@ -35,9 +35,6 @@ pub fn save_last_session(
     Ok(())
 }
 
-
-
-
 pub fn load_last_session() -> Result<LastSession> {
     let path = crate::config::session_path()?;
     let data = fs::read_to_string(path)

@@ -8,12 +8,11 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
+const MAX_DIRECT_FILE_BYTES: u64 = 100_000;
+const CHUNK_CHAR_LIMIT: usize = 1_200;
+const CHUNK_OVERLAP_LINES: usize = 4;
 
-const MAX_DIRECT_FILE_BYTES:u64 = 100_000;
-const CHUNK_CHAR_LIMIT:usize = 1_200;
-const CHUNK_OVERLAP_LINES:usize = 4;
-
-#[derive(Debug,Clone)]
+#[derive(Debug, Clone)]
 pub struct RepoCodePreview {
     pub repo: GithubRepo,
     pub file_paths: Vec<String>,
@@ -26,17 +25,13 @@ pub struct RepoCodePreview {
 
 pub const LARGE_REPO_FILE_THRESHOLD: usize = 250;
 
-
-
-#[derive(Debug,Clone)]
-pub struct RawIndexResult{
+#[derive(Debug, Clone)]
+pub struct RawIndexResult {
     pub playbooks: Vec<Playbook>,
-    pub files_indexed:usize,
-    pub files_skipped:usize,
+    pub files_indexed: usize,
+    pub files_skipped: usize,
     pub rate_limited: bool,
 }
-
-
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GithubRepo {
@@ -80,19 +75,15 @@ struct DistilledPlaybookItem {
     gotchas: Vec<String>,
 }
 
-impl RepoCodePreview{
+impl RepoCodePreview {
     pub fn is_large_repo(&self) -> bool {
         self.file_paths.len() > LARGE_REPO_FILE_THRESHOLD
     }
 }
 
-
 /// Parses "owner/repo", "https://github.com/owner/repo", or "repo" (using default_owner).
 pub fn parse_repo_slug(input: &str, default_owner: Option<&str>) -> Result<(String, String)> {
-    let cleaned = input
-        .trim()
-        .trim_end_matches('/')
-        .trim_end_matches(".git");
+    let cleaned = input.trim().trim_end_matches('/').trim_end_matches(".git");
 
     let path_part = if let Some(rest) = cleaned
         .strip_prefix("https://github.com/")
@@ -145,14 +136,14 @@ fn build_github_client(token: Option<&str>, raw_accept: bool) -> Result<Client> 
 
 /// Scans the repository tree in 1 API call and computes file/chunk counts, rate-limit status, and warnings.
 pub async fn preview_repo_code(
-    owner:&str,
-    repo_name:&str,
-    token:Option<&str>,
-)-> Result<RepoCodePreview> {
-    let json_client = build_github_client(token,false)?;
+    owner: &str,
+    repo_name: &str,
+    token: Option<&str>,
+) -> Result<RepoCodePreview> {
+    let json_client = build_github_client(token, false)?;
     let has_token = token.map(str::trim).filter(|t| !t.is_empty()).is_some();
 
-    let repo_url = format!("https:/api.github.com/repos/{owner}/{repo_name}");
+    let repo_url = format!("https://api.github.com/repos/{owner}/{repo_name}");
     let repo_res = json_client.get(&repo_url).send().await?;
     let rate_limit_remaining = repo_res
         .headers()
@@ -163,7 +154,9 @@ pub async fn preview_repo_code(
     if !repo_res.status().is_success() {
         let status = repo_res.status();
         let body = repo_res.text().await.unwrap_or_default();
-        return Err(anyhow!("Failed to fetch {owner}/{repo_name} ({status}):{body}"));
+        return Err(anyhow!(
+            "Failed to fetch {owner}/{repo_name} ({status}):{body}"
+        ));
     }
 
     let repo: GithubRepo = repo_res.json().await?;
@@ -189,7 +182,9 @@ pub async fn preview_repo_code(
     if !tree_res.status().is_success() {
         let status = tree_res.status();
         let body = tree_res.text().await.unwrap_or_default();
-        return Err(anyhow!("Failed to read file tree for {owner}/{repo_name} ({status}):{body}"));
+        return Err(anyhow!(
+            "Failed to read file tree for {owner}/{repo_name} ({status}):{body}"
+        ));
     }
 
     let tree_data: GitTreeResponse = tree_res.json().await?;
@@ -198,7 +193,10 @@ pub async fn preview_repo_code(
     let mut skipped_large = 0usize;
 
     for item in tree_data.tree {
-        if item.kind != "blob" || should_ignore_path(&item.path) || !is_indexable_code_file(&item.path) {
+        if item.kind != "blob"
+            || should_ignore_path(&item.path)
+            || !is_indexable_code_file(&item.path)
+        {
             continue;
         }
         let size = item.size.unwrap_or(0);
@@ -216,7 +214,7 @@ pub async fn preview_repo_code(
     let estimated_chunks = ((total_bytes as usize) / CHUNK_CHAR_LIMIT).max(file_paths.len());
 
     // ~150ms per file network + ~40ms per chunk local ONNX embedding
-    let estimated_seconds = ((file_paths.len() as u64)/6) + ((estimated_chunks as u64)/20) + 2;
+    let estimated_seconds = ((file_paths.len() as u64) / 6) + ((estimated_chunks as u64) / 20) + 2;
 
     let mut warnings = Vec::new();
     warnings.push(format!(
@@ -232,19 +230,19 @@ pub async fn preview_repo_code(
         ));
     }
 
-    if let Some(rem) = rate_limit_remaining {
-        if (rem as usize) < file_paths.len() + 2 {
-            if has_token {
-                warnings.push(format!(
+    if let Some(rem) = rate_limit_remaining
+        && (rem as usize) < file_paths.len() + 2
+    {
+        if has_token {
+            warnings.push(format!(
                     "Github API rate limit is low ({rem} requests left, need {}). Partial results will be saved if throttled.",
                     file_paths.len()
                 ));
-            }else{
-                warnings.push(format!(
+        } else {
+            warnings.push(format!(
                     "Unauthenticated Github limit has only {rem} requests remaining (need {}). Add a GITHUB_TOKEN via `remember-code config` for 5000 req/hr.",
                     file_paths.len()
                 ));
-            }
         }
     }
 
@@ -255,14 +253,14 @@ pub async fn preview_repo_code(
         );
     }
 
-    Ok( RepoCodePreview {
-         repo,
-         file_paths,
-         estimated_chunks,
-         estimated_seconds,
-         rate_limit_remaining,
-         has_token,
-        warnings
+    Ok(RepoCodePreview {
+        repo,
+        file_paths,
+        estimated_chunks,
+        estimated_seconds,
+        rate_limit_remaining,
+        has_token,
+        warnings,
     })
 }
 
@@ -400,20 +398,19 @@ fn is_indexable_code_file(path: &str) -> bool {
     }
 
     let allowed_exts = [
-        ".rs",".ts",".tsx",".js",".jsx",".mjs",".cjs",".py",".go",".java",".kt",
-        ".cpp",".cc",".c",".h",".hpp",".cs",".rb",".php",".swift",".sql",".sh",
-        ".ps1",".yml",".yaml",".toml",".graphql",".proto",".md",
+        ".rs", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".java", ".kt", ".cpp",
+        ".cc", ".c", ".h", ".hpp", ".cs", ".rb", ".php", ".swift", ".sql", ".sh", ".ps1", ".yml",
+        ".yaml", ".toml", ".graphql", ".proto", ".md",
     ];
     allowed_exts.iter().any(|ext| lower.ends_with(ext))
 }
-
 
 fn is_likely_minified(content: &str) -> bool {
     let lines: Vec<&str> = content.lines().take(5).collect();
     lines.iter().any(|line| line.len() > 1_000)
 }
 
-fn chunk_code_by_lines(content: &str,max_chars: usize,overlap_lines:usize) -> Vec<String> {
+fn chunk_code_by_lines(content: &str, max_chars: usize, overlap_lines: usize) -> Vec<String> {
     let lines: Vec<&str> = content.lines().collect();
     if lines.is_empty() {
         return Vec::new();
@@ -425,8 +422,8 @@ fn chunk_code_by_lines(content: &str,max_chars: usize,overlap_lines:usize) -> Ve
     while start < lines.len() {
         let mut end = start;
         let mut char_count = 0;
-        
-        while end< lines.len() {
+
+        while end < lines.len() {
             let line_len = lines[end].len() + 1;
             if char_count + line_len > max_chars && end > start {
                 break;
@@ -445,7 +442,6 @@ fn chunk_code_by_lines(content: &str,max_chars: usize,overlap_lines:usize) -> Ve
     chunks
 }
 
-
 /// Lists repositories for a GitHub user (or the authenticated token owner if username is None).
 pub async fn list_repos(username: Option<&str>, token: Option<&str>) -> Result<Vec<GithubRepo>> {
     let client = build_github_client(token, false)?;
@@ -454,7 +450,8 @@ pub async fn list_repos(username: Option<&str>, token: Option<&str>) -> Result<V
 
     let url = match (clean_user, has_token) {
         (None, true) => {
-            "https://api.github.com/user/repos?sort=updated&per_page=30&affiliation=owner".to_string()
+            "https://api.github.com/user/repos?sort=updated&per_page=30&affiliation=owner"
+                .to_string()
         }
         (Some(u), _) => {
             format!("https://api.github.com/users/{u}/repos?sort=updated&per_page=30&type=owner")
@@ -491,7 +488,9 @@ pub async fn fetch_repo_digest(
     if !repo_res.status().is_success() {
         let status = repo_res.status();
         let body = repo_res.text().await.unwrap_or_default();
-        return Err(anyhow!("Failed to fetch {owner}/{repo_name} ({status}): {body}"));
+        return Err(anyhow!(
+            "Failed to fetch {owner}/{repo_name} ({status}): {body}"
+        ));
     }
     let repo: GithubRepo = repo_res.json().await?;
 
@@ -503,22 +502,22 @@ pub async fn fetch_repo_digest(
     let mut tree_paths = Vec::new();
     let mut candidate_files: Vec<(u8, String)> = Vec::new();
 
-    if tree_res.status().is_success() {
-        if let Ok(tree_data) = tree_res.json::<GitTreeResponse>().await {
-            for item in tree_data.tree {
-                if item.kind != "blob" {
-                    continue;
-                }
-                if should_ignore_path(&item.path) {
-                    continue;
-                }
-                tree_paths.push(item.path.clone());
+    if tree_res.status().is_success()
+        && let Ok(tree_data) = tree_res.json::<GitTreeResponse>().await
+    {
+        for item in tree_data.tree {
+            if item.kind != "blob" {
+                continue;
+            }
+            if should_ignore_path(&item.path) {
+                continue;
+            }
+            tree_paths.push(item.path.clone());
 
-                if item.size.unwrap_or(0) <= 28_000 {
-                    if let Some(priority) = file_priority(&item.path) {
-                        candidate_files.push((priority, item.path));
-                    }
-                }
+            if item.size.unwrap_or(0) <= 28_000
+                && let Some(priority) = file_priority(&item.path)
+            {
+                candidate_files.push((priority, item.path));
             }
         }
     }
@@ -530,13 +529,12 @@ pub async fn fetch_repo_digest(
     for (_, path) in candidate_files {
         let content_url =
             format!("https://api.github.com/repos/{owner}/{repo_name}/contents/{path}");
-        if let Ok(resp) = raw_client.get(&content_url).send().await {
-            if resp.status().is_success() {
-                if let Ok(text) = resp.text().await {
-                    let clipped: String = text.chars().take(7_000).collect();
-                    files.push((path, clipped));
-                }
-            }
+        if let Ok(resp) = raw_client.get(&content_url).send().await
+            && resp.status().is_success()
+            && let Ok(text) = resp.text().await
+        {
+            let clipped: String = text.chars().take(7_000).collect();
+            files.push((path, clipped));
         }
     }
 
@@ -547,8 +545,6 @@ pub async fn fetch_repo_digest(
         files,
     })
 }
-
-
 
 impl RepoDigest {
     pub fn format_for_prompt(&self) -> String {
@@ -628,7 +624,10 @@ fn should_ignore_path(path: &str) -> bool {
         "venv/",
         "vendor/",
     ];
-    if ignored_dirs.iter().any(|d| lower.starts_with(d) || lower.contains(&format!("/{d}"))) {
+    if ignored_dirs
+        .iter()
+        .any(|d| lower.starts_with(d) || lower.contains(&format!("/{d}")))
+    {
         return true;
     }
 
@@ -660,7 +659,9 @@ fn file_priority(path: &str) -> Option<u8> {
         return Some(2);
     }
 
-    let code_exts = [".rs", ".ts", ".tsx", ".js", ".jsx", ".py", ".go", ".java", ".cpp", ".c"];
+    let code_exts = [
+        ".rs", ".ts", ".tsx", ".js", ".jsx", ".py", ".go", ".java", ".cpp", ".c",
+    ];
     if code_exts.iter().any(|ext| lower.ends_with(ext)) {
         let depth = path.matches('/').count();
         if depth <= 3 {

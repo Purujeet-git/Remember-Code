@@ -12,7 +12,7 @@ impl Embedder {
         Self::with_progress(true)
     }
 
-  pub fn new_silent() -> Result<Self> {
+    pub fn new_silent() -> Result<Self> {
         Self::with_progress(false)
     }
 
@@ -30,7 +30,7 @@ impl Embedder {
         )?;
         Ok(Self { model })
     }
-    
+
     pub fn embed_one(&mut self, text: &str) -> Result<Vec<f32>> {
         let mut embeddings = self.model.embed(vec![text], None)?;
         embeddings
@@ -42,6 +42,6 @@ impl Embedder {
         if texts.is_empty() {
             return Ok(Vec::new());
         }
-        Ok(self.model.embed(texts.to_vec(), Some(32))?)
+        Ok(self.model.embed(texts, Some(32))?)
     }
 }

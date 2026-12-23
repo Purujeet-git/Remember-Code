@@ -28,14 +28,14 @@ const MANIFEST_FILES: &[&str] = &[
     "tsconfig.json",
     "Dockerfile",
     "docker-compose.yml",
-    "docker-compose.yaml"
+    "docker-compose.yaml",
 ];
 
-#[derive(Debug,Clone,Default)]
+#[derive(Debug, Clone, Default)]
 pub struct ProjectContext {
     pub root_name: String,
     pub detected_stack: Vec<String>,
-    pub manifests: Vec<(String,String)>,
+    pub manifests: Vec<(String, String)>,
     pub tree: Vec<String>,
 }
 
@@ -47,7 +47,7 @@ impl ProjectContext {
     pub fn summary_line(&self) -> String {
         let stack = if self.detected_stack.is_empty() {
             "unknown stack".to_string()
-        }else{
+        } else {
             self.detected_stack.join(", ")
         };
         let manifest_names: Vec<&str> = self.manifests.iter().map(|(k, _)| k.as_str()).collect();
@@ -70,7 +70,7 @@ impl ProjectContext {
             return String::new();
         }
 
-        let mut out = format!("LOCAL PROJECT CONTEXT ({}):\n",self.root_name);
+        let mut out = format!("LOCAL PROJECT CONTEXT ({}):\n", self.root_name);
 
         if !self.detected_stack.is_empty() {
             out.push_str(&format!(
@@ -86,7 +86,7 @@ impl ProjectContext {
             }
         }
 
-        for (name,content) in &self.manifests {
+        for (name, content) in &self.manifests {
             out.push_str(&format!("\n--- MANIFEST: {name} ---\n{content}\n"));
         }
 
@@ -119,17 +119,17 @@ pub fn scan_directory(root: &Path) -> Result<ProjectContext> {
         }
 
         let path = root.join(manifest_name);
-        if path.is_file() {
-            if let Ok(content) = fs::read_to_string(&path) {
-                detect_stack_from_manifest(manifest_name,&content,&mut stack);
-                let clipped: String = content.chars().take(MAX_MANIFEST_CHARS).collect();
-                manifests.push((manifest_name.to_string(),clipped));
-            } 
+        if path.is_file()
+            && let Ok(content) = fs::read_to_string(&path)
+        {
+            detect_stack_from_manifest(manifest_name, &content, &mut stack);
+            let clipped: String = content.chars().take(MAX_MANIFEST_CHARS).collect();
+            manifests.push((manifest_name.to_string(), clipped));
         }
     }
 
     let mut tree = Vec::new();
-    walk_dir(root,root,0,&mut tree);
+    walk_dir(root, root, 0, &mut tree);
 
     //ONly keep project context if this looks like an actual project directory
 
@@ -149,15 +149,15 @@ fn is_unsafe_scan_root(root: &Path) -> bool {
     if root.parent().is_none() {
         return true;
     }
-    if let Some(home) = dirs::home_dir() {
-        if root == home {
-            return true;
-        }
+    if let Some(home) = dirs::home_dir()
+        && root == home
+    {
+        return true;
     }
     false
 }
 
-fn walk_dir(base: &Path, current: &Path, depth:usize, out: &mut Vec<String>) {
+fn walk_dir(base: &Path, current: &Path, depth: usize, out: &mut Vec<String>) {
     if depth > MAX_DEPTH || out.len() >= MAX_TREE_ENTRIES {
         return;
     }
@@ -189,26 +189,25 @@ fn walk_dir(base: &Path, current: &Path, depth:usize, out: &mut Vec<String>) {
             }
 
             if let Ok(rel) = path.strip_prefix(base) {
-                let rel_str = rel.to_string_lossy().replace('\\',"/");
+                let rel_str = rel.to_string_lossy().replace('\\', "/");
                 out.push(format!("{rel_str}/"));
             }
             walk_dir(base, &path, depth + 1, out);
-        }else if path.is_file() {
+        } else if path.is_file() {
             if is_ignored_file(&lower) {
                 continue;
             }
             if let Ok(rel) = path.strip_prefix(base) {
-                out.push(rel.to_string_lossy().replace('\\',"/"));
+                out.push(rel.to_string_lossy().replace('\\', "/"));
             }
         }
-    } 
+    }
 }
-
 
 fn is_ignored_file(lower_name: &str) -> bool {
     let ignored_exts = [
-        ".lock",".png",".jpg",".jpeg",".gif",".webp",".ico",".woff",".woff2",".ttf",
-        ".pdf",".zip",".exe",".dll",".so",".dylib",".db",".sqlite",".onnx",".map",
+        ".lock", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".woff", ".woff2", ".ttf",
+        ".pdf", ".zip", ".exe", ".dll", ".so", ".dylib", ".db", ".sqlite", ".onnx", ".map",
     ];
 
     lower_name == "package-lock.json"
@@ -223,57 +222,57 @@ fn push_unique(stack: &mut Vec<String>, tag: &str) {
     }
 }
 
-fn detect_stack_from_manifest(name: &str,content: &str, stack: &mut Vec<String>) {
+fn detect_stack_from_manifest(name: &str, content: &str, stack: &mut Vec<String>) {
     let lower = content.to_lowercase();
     match name {
         "Cargo.toml" => {
-            push_unique(stack,"rust");
+            push_unique(stack, "rust");
             if lower.contains("tokio") {
-                push_unique(stack,"tokio");
+                push_unique(stack, "tokio");
             }
             if lower.contains("axum") {
-                push_unique(stack,"axum");
+                push_unique(stack, "axum");
             }
             if lower.contains("actix") {
-                push_unique(stack,"actix");
+                push_unique(stack, "actix");
             }
         }
         "package.json" => {
-            push_unique(stack,"javascript");
-            if lower.contains("\"typescript\""){
-                push_unique(stack,"typescript");
+            push_unique(stack, "javascript");
+            if lower.contains("\"typescript\"") {
+                push_unique(stack, "typescript");
             }
             if lower.contains("\"next\"") {
                 push_unique(stack, "nextjs");
             }
             if lower.contains("\"react\"") {
-                push_unique(stack,"react");
+                push_unique(stack, "react");
             }
             if lower.contains("\"express\"") {
-                push_unique(stack,"express");
+                push_unique(stack, "express");
             }
             if lower.contains("\"tailwindcss\"") {
-                push_unique(stack,"tailwind");
+                push_unique(stack, "tailwind");
             }
         }
 
-        "tsconfig.json" => push_unique(stack,"typescript"),
+        "tsconfig.json" => push_unique(stack, "typescript"),
         "pyproject.toml" | "requirements.txt" => {
-            push_unique(stack,"python");
+            push_unique(stack, "python");
             if lower.contains("fastapi") {
-                push_unique(stack,"fastapi");
+                push_unique(stack, "fastapi");
             }
             if lower.contains("django") {
-                push_unique(stack,"django");
+                push_unique(stack, "django");
             }
             if lower.contains("langchain") || lower.contains("langgraph") {
-                push_unique(stack,"langchain");
+                push_unique(stack, "langchain");
             }
         }
 
-        "go.mod" => push_unique(stack,"go"),
+        "go.mod" => push_unique(stack, "go"),
         "Dockerfile" | "docker-compose.yml" | "docker-compose.yaml" => {
-            push_unique(stack,"docker");
+            push_unique(stack, "docker");
         }
         _ => {}
     }

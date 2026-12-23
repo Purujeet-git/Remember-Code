@@ -1,11 +1,11 @@
 use remember_code::context::scan_directory;
 use remember_code::memory::matches_stack_filter;
-use serde_json::{json,Value};
+use serde_json::{Value, json};
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command,Stdio};
-use std::time::{SystemTime,UNIX_EPOCH};
+use std::process::{Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 fn unique_temp_path(name: &str) -> PathBuf {
     let nanos = SystemTime::now()
@@ -15,11 +15,11 @@ fn unique_temp_path(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!("remember_code_{name}_{nanos}"))
 }
 
-fn run_mcp_session(db_path:&PathBuf, requests: &[Value]) -> Vec<Value> {
+fn run_mcp_session(db_path: &PathBuf, requests: &[Value]) -> Vec<Value> {
     let bin = env!("CARGO_BIN_EXE_remember-code");
-    let mut child = Command:: new(bin)
+    let mut child = Command::new(bin)
         .arg("mcp")
-        .env("REMEMBER_CODE_DB",db_path)
+        .env("REMEMBER_CODE_DB", db_path)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -28,12 +28,14 @@ fn run_mcp_session(db_path:&PathBuf, requests: &[Value]) -> Vec<Value> {
 
     {
         let stdin = child.stdin.as_mut().expect("failed to open stdin");
-        for req in requests{
-            writeln!(stdin,"{}",serde_json::to_string(req).unwrap()).unwrap();
+        for req in requests {
+            writeln!(stdin, "{}", serde_json::to_string(req).unwrap()).unwrap();
         }
     }
 
-    let output = child.wait_with_output().expect("failed waiting on mcp process");
+    let output = child
+        .wait_with_output()
+        .expect("failed waiting on mcp process");
     assert!(
         output.status.success(),
         "mcp exited with error: {}",
@@ -49,11 +51,14 @@ fn run_mcp_session(db_path:&PathBuf, requests: &[Value]) -> Vec<Value> {
 
 #[test]
 fn stack_filter_avoids_short_alias_false_positives() {
-    assert!(matches_stack_filter("typescript, nodejs","ts"));
-    assert!(matches_stack_filter("ts,react","typescript"));
-    assert!(matches_stack_filter("rust, tokio","rs"));
-    assert!(!matches_stack_filter("python, fastapi, agents, yaml","typescript"));
-    assert!(!matches_stack_filter("python, parsers, fastapi","rust"));
+    assert!(matches_stack_filter("typescript, nodejs", "ts"));
+    assert!(matches_stack_filter("ts,react", "typescript"));
+    assert!(matches_stack_filter("rust, tokio", "rs"));
+    assert!(!matches_stack_filter(
+        "python, fastapi, agents, yaml",
+        "typescript"
+    ));
+    assert!(!matches_stack_filter("python, parsers, fastapi", "rust"));
 }
 
 #[test]
@@ -67,9 +72,9 @@ fn context_scanner_reads_manifests_and_skips_secrets() {
         "[package]\nname = \"demo\"n[dependencies]\ntokio = \"1\"\n",
     )
     .unwrap();
-    fs::write(dir.join("src/main.rs"),"fn main() {}").unwrap();
+    fs::write(dir.join("src/main.rs"), "fn main() {}").unwrap();
     fs::write(dir.join(".env"), "API_KEY=super-secret").unwrap();
-    fs::write(dir.join("node_modules/pkg/index.js"),"export {}").unwrap();
+    fs::write(dir.join("node_modules/pkg/index.js"), "export {}").unwrap();
 
     let ctx = scan_directory(&dir).unwrap();
     let prompt = ctx.format_for_prompt();
@@ -174,7 +179,10 @@ fn mcp_jsonrpc_full_lifecycle() {
     assert_eq!(responses.len(), 8);
 
     // 1. initialize
-    assert_eq!(responses[0]["result"]["serverInfo"]["name"],"remember-code");
+    assert_eq!(
+        responses[0]["result"]["serverInfo"]["name"],
+        "remember-code"
+    );
 
     // 2. tools/list
 
@@ -189,27 +197,33 @@ fn mcp_jsonrpc_full_lifecycle() {
         "list_github_repos",
         "index_github_repo_code",
     ] {
-        assert!(tool_names.contains(&expected),"missing tool: {expected}");
+        assert!(tool_names.contains(&expected), "missing tool: {expected}");
     }
 
     // 3. save_playbook
     assert_eq!(responses[2]["result"]["isError"], false);
 
     // 4. recall_playbooks with matching stack ("rs") increments usage_count to 2x
-    let recall_text = responses[3]["result"]["content"][0]["text"].as_str().unwrap();
+    let recall_text = responses[3]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
     assert!(recall_text.contains("Axum JWT Auth Middleware"));
     assert!(recall_text.contains("STRONG HIT"));
     assert!(recall_text.contains("used 2x"));
 
     //5. recall_playbooks with mismatched stack ("python") returns empty
-    let miss_text = responses[4]["result"]["content"][0]["text"].as_str().unwrap();
+    let miss_text = responses[4]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
     assert!(miss_text.contains("No matching playbooks found"));
 
     //6. forget_playbook
-    assert_eq!(responses[5]["result"]["isError"],false);
+    assert_eq!(responses[5]["result"]["isError"], false);
 
     // 7. list_playbooks is empty again
-    let list_text = responses[6]["result"]["content"][0]["text"].as_str().unwrap();
+    let list_text = responses[6]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
     assert!(!list_text.contains("Axum JWT Auth Middleware"));
 
     // 8. unknown method returns JSON-RPC -32601 error
@@ -217,4 +231,3 @@ fn mcp_jsonrpc_full_lifecycle() {
 
     let _ = fs::remove_file(&db_path);
 }
-

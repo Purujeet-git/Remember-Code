@@ -1,6 +1,6 @@
 {
     "name":"remember-code",
-    "version":"0.2.1",
+    "version":"0.2.2",
     "type": "module",
     "description": "Local-first procedural memory engine and MCP server for AI coding agents powered by sqlite-vec and fastembed",
     "license":"MIT",
@@ -35,8 +35,8 @@
         "node": ">=18"
     },
     "optionalDependencies": {
-        "@purujeet/remember-code-win32-x64":"0.2.1",
-        "@purujeet/remember-code-darwin-arm64":"0.2.1",
-        "@purujeet/remember-code-linux-x64":"0.2.1"
+        "@purujeet/remember-code-win32-x64":"0.2.2",
+        "@purujeet/remember-code-darwin-arm64":"0.2.2",
+        "@purujeet/remember-code-linux-x64":"0.2.2"
     }
 }

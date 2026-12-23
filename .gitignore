@@ -1,3 +1,8 @@
 /target
 
 .fastembed_cache/
+*.db
+*.db-*
+.last_session.json
+.mcp.json
+.env

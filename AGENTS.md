@@ -18,7 +18,7 @@ src/
 ├── main.rs                    # CLI entrypoint; routes offline vs API-backed commands
 ├── cli.rs                     # Clap subcommands and argument structs
 ├── config.rs                  # Config wizard, env loading, DB path resolution (`REMEMBER_CODE_DB`)
-├── connect.rs                 # Atomic MCP client registration (`antigravity`, `cursor`, `claude`, `windsurf`)
+├── connect.rs                 # Atomic MCP client registration (`antigravity`, `copilot`, `cursor`, `claude`, `windsurf`)
 ├── context.rs                 # Bounded, secret-safe workspace manifest & directory tree scanner
 ├── github.rs                  # GitHub API fetcher and code chunker
 ├── mcp.rs                     # JSON-RPC 2.0 stdio MCP server and tool handlers
@@ -60,7 +60,7 @@ cargo fmt --check
 
 ```powershell
 $env:BENCH_API_KEY="your-key"
-$env:BENCH_BASE_URL="[https://generativelanguage.googleapis.com/v1beta/openai](https://generativelanguage.googleapis.com/v1beta/openai)"
+$env:BENCH_BASE_URL="https://generativelanguage.googleapis.com/v1beta/openai"
 $env:BENCH_MODEL="gemini-3.5-flash-lite"
 cargo test --test api_savings_benchmark benchmark_live_llm_api_usage -- --ignored --nocapture
 ```
@@ -77,7 +77,7 @@ Violating any of these will break MCP clients, corrupt user data, or fail CI:
    * Keep `tool_definitions()` JSON schemas strictly synchronized with each tool's `Deserialize` argument struct.
 
 2. **Offline Commands Must Never Require an LLM API Key (`src/main.rs`):**
-   * `Config`, `Mcp`, `Scan`, `Connect`, and `Disconnect` must execute and return **before** `ensure_configured()` is called.
+   * `Config`, `Mcp`, `Scan`, `Connect`, `list`, `forget`, `forget-repo`, `forget-all-code`, `export`, `import`, `github --raw` and `Disconnect` must execute and return **before** `ensure_configured()` is called.
    * Users running `remember-code` purely as an MCP memory server must never be prompted for an OpenAI/Gemini/Groq key.
 
 3. **Never Touch the User's Live Database in Tests (`REMEMBER_CODE_DB`):**

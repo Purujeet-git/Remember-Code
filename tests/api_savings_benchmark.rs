@@ -1,20 +1,19 @@
-use remember_code::memory::{MemoryEngine,RecallFilter,HIT_THRESHOLD};
+use remember_code::memory::{HIT_THRESHOLD, MemoryEngine, RecallFilter};
 use remember_code::models::Playbook;
-use serde_json::{json,Value};
+use serde_json::{Value, json};
 use std::fs;
-use std::path::{Path,PathBuf};
-use std::time::{Instant,SystemTime,UNIX_EPOCH};
+use std::path::{Path, PathBuf};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-struct BenchmarkScenario{
+struct BenchmarkScenario {
     name: &'static str,
-    query: &'static str, 
+    query: &'static str,
     stack_filter: &'static str,
     relevant_files: &'static [&'static str],
     /// Conservative agentic discovery turns memory (e.g. list/grep + read files + answer)
     baseline_agent_turns: usize,
     playbook: Playbook,
 }
-
 
 fn unique_temp_db(prefix: &str) -> PathBuf {
     let nanos = SystemTime::now()
@@ -50,27 +49,26 @@ fn collect_all_src_bytes(dir: &Path) -> usize {
         let path = entry.path();
         if path.is_dir() {
             total += collect_all_src_bytes(&path);
-        }else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
-            if let Ok(content) = fs::read_to_string(&path) {
-                total += content.chars().count();
-            }
+        } else if path.extension().and_then(|e| e.to_str()) == Some("rs")
+            && let Ok(content) = fs::read_to_string(&path)
+        {
+            total += content.chars().count();
         }
     }
 
     total
 }
 
-fn read_files_combined(repo_root:&Path, rel_paths: &[&str]) -> String {
+fn read_files_combined(repo_root: &Path, rel_paths: &[&str]) -> String {
     let mut combined = String::new();
     for rel in rel_paths {
         let full = repo_root.join(rel);
         let content = fs::read_to_string(&full)
-            .unwrap_or_else(|e| panic!("failed reading {}:{e}",full.display()));
+            .unwrap_or_else(|e| panic!("failed reading {}:{e}", full.display()));
         combined.push_str(&format!("\n<file path=\"{rel}\">\n{content}\n</file>\n"));
     }
     combined
 }
-
 
 fn build_scenarios() -> Vec<BenchmarkScenario> {
     vec![
@@ -185,12 +183,12 @@ fn benchmark_context_and_roundtrip_savings() {
     println!("\n=== remember-code API & Token Savings Benchmark (Real Repo Files) ===");
     println!(
         "| {:<32} | {:>10} | {:>12} | {:>13} | {:>9} | {:>9} | {:>8} |",
-        "Scenario", "Full Repo", "Target Files","remember-code","vs Target","vs Repo","Recall"
+        "Scenario", "Full Repo", "Target Files", "remember-code", "vs Target", "vs Repo", "Recall"
     );
 
     println!(
         "|{:-<34}|{:-<12}|{:-<14}|{:-<15}|{:-<11}|{:-<11}|{:-<10}|",
-        "","","","","","",""
+        "", "", "", "", "", "", ""
     );
 
     for s in &scenarios {
@@ -233,7 +231,13 @@ fn benchmark_context_and_roundtrip_savings() {
 
         println!(
             "| {:<32} | {:>7} tk | {:>9} tk | {:>10} tk | {:>8.1}% | {:>8.1}% | {:>5.1} ms |",
-            s.name, full_src_tokens, targeted_tokens, remember_tokens, vs_target, vs_repo, elapsed_ms
+            s.name,
+            full_src_tokens,
+            targeted_tokens,
+            remember_tokens,
+            vs_target,
+            vs_repo,
+            elapsed_ms
         );
 
         total_targeted_tokens += targeted_tokens;
@@ -250,7 +254,7 @@ fn benchmark_context_and_roundtrip_savings() {
     let turns_saved_pct = pct_reduction(total_baseline_turns, total_remember_turns);
     let avg_recall_ms = total_recall_ms / scenarios.len() as f64;
 
-    println!("\n--- Aggregate Result ({} Tasks) ---",scenarios.len());
+    println!("\n--- Aggregate Result ({} Tasks) ---", scenarios.len());
 
     println!(
         "Input Tokens (vs Targeted File Reads): {} -> {} ({:.1}% reduction)",
@@ -262,15 +266,16 @@ fn benchmark_context_and_roundtrip_savings() {
         total_full_repo_tokens, total_remember_tokens, overall_vs_repo
     );
 
-
     println!(
         "LLM API Round-Trips (Agentic Workflow): {} -> {} ({:.1}% fewer API calls)",
         total_baseline_turns, total_remember_turns, turns_saved_pct
     );
 
     println!("External Embedding/Search API Calls:      0 (100% local fastembed + sqlite-vec)");
-    println!("Average Local Recall Latency:             {:.1} ms", avg_recall_ms);
-
+    println!(
+        "Average Local Recall Latency:             {:.1} ms",
+        avg_recall_ms
+    );
 
     //Regression assertions so CI enforces real savings
     assert!(
@@ -286,9 +291,7 @@ fn benchmark_context_and_roundtrip_savings() {
     );
 
     let _ = fs::remove_file(&db_path);
-
 }
-
 
 /// Optional live A/B test against an OpenAI-compatible API returning real `usage` token counts.
 ///
@@ -297,7 +300,6 @@ fn benchmark_context_and_roundtrip_savings() {
 ///   $env:BENCH_BASE_URL="https://api.groq.com/openai/v1"   # or OpenAI / OpenRouter base URL
 ///   $env:BENCH_MODEL="llama-3.3-70b-versatile"             # or gpt-4o-mini, etc.
 ///   cargo test --test api_savings_benchmark benchmark_live_llm_api_usage -- --ignored --nocapture
-
 
 #[tokio::test]
 #[ignore = "Calls a live LLM API; run manually with --ignored --nocapture"]
@@ -309,8 +311,8 @@ async fn benchmark_live_llm_api_usage() {
         .or_else(|_| std::env::var("GROQ_API_KEY"))
         .expect("Set BENCH_API_KEY (or OPENAI_API_KEY / GROQ_API_KEY) to run live API benchmark");
 
-    let base_url = std::env::var("BENCH_BASE_URL")
-        .unwrap_or_else(|_| "https://api.openai.com/v1".to_string());
+    let base_url =
+        std::env::var("BENCH_BASE_URL").unwrap_or_else(|_| "https://api.openai.com/v1".to_string());
     let model = std::env::var("BENCH_MODEL").unwrap_or_else(|_| "gpt-4o-mini".to_string());
 
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -323,7 +325,7 @@ async fn benchmark_live_llm_api_usage() {
     }
 
     let client = reqwest::Client::new();
-    let endpoint = format!("{}/chat/completions",base_url.trim_end_matches('/'));
+    let endpoint = format!("{}/chat/completions", base_url.trim_end_matches('/'));
 
     let mut base_prompt_total = 0usize;
     let mut base_comp_total = 0usize;
@@ -333,26 +335,32 @@ async fn benchmark_live_llm_api_usage() {
     println!("\n=== Live LLM API Usage Benchmark (Model: {model}) ===");
     println!(
         "| {:<32} | {:>12} | {:>13} | {:>11} | {:>11} |",
-        "Scenario","Base Prompt", "Mem Prompt", "Prompt Save","Total Save"
+        "Scenario", "Base Prompt", "Mem Prompt", "Prompt Save", "Total Save"
     );
-    println!("|{:-<34}|{:-<14}|{:-<15}|{:-<13}|{:-<13}","","","","","");
+    println!(
+        "|{:-<34}|{:-<14}|{:-<15}|{:-<13}|{:-<13}",
+        "", "", "", "", ""
+    );
 
     for s in &scenarios {
         let raw_files = read_files_combined(&repo_root, s.relevant_files);
-        let filter = RecallFilter{
-            repo:None,
-            stack:Some(s.stack_filter.to_string()),
+        let filter = RecallFilter {
+            repo: None,
+            stack: Some(s.stack_filter.to_string()),
         };
-        let top = engine.recall_filtered(s.query,1, &filter).unwrap();
+        let top = engine.recall_filtered(s.query, 1, &filter).unwrap();
         let playbook_text = format_playbook_payload(&top[0].playbook);
 
-        let(bp,bc) = call_chat_usage(
+        let (bp, bc) = call_chat_usage(
             &client,
             &endpoint,
             &api_key,
             &model,
             "You are a concise Rust engineer. Output only the requested function.",
-            &format!("Reference codebase files:\n{raw_files}\n\nTask: {}",s.query),
+            &format!(
+                "Reference codebase files:\n{raw_files}\n\nTask: {}",
+                s.query
+            ),
         )
         .await;
 
@@ -369,11 +377,11 @@ async fn benchmark_live_llm_api_usage() {
         .await;
 
         let prompt_save = pct_reduction(bp, mp);
-        let total_save = pct_reduction(bp+bc,mp+mc);
+        let total_save = pct_reduction(bp + bc, mp + mc);
 
         println!(
             "| {:<32} | {:>9} tk | {:>10} tk | {:>10.1}% | {:>10.1}% |",
-            s.name,bp,mp,prompt_save,total_save
+            s.name, bp, mp, prompt_save, total_save
         );
 
         base_prompt_total += bp;
@@ -390,7 +398,7 @@ async fn benchmark_live_llm_api_usage() {
         "Prompt Tokens:     {} -> {} ({:.1}% saved)",
         base_prompt_total,
         mem_prompt_total,
-        pct_reduction(base_prompt_total,mem_prompt_total)
+        pct_reduction(base_prompt_total, mem_prompt_total)
     );
 
     println!(
@@ -418,7 +426,7 @@ async fn call_chat_usage(
     model: &str,
     system: &str,
     user: &str,
-) -> (usize,usize) {
+) -> (usize, usize) {
     let body = json!({
         "model":model,
         "temperature":0.0,
@@ -429,7 +437,7 @@ async fn call_chat_usage(
         ]
     });
 
-    let resp = client 
+    let resp = client
         .post(endpoint)
         .bearer_auth(api_key)
         .json(&body)
@@ -438,11 +446,8 @@ async fn call_chat_usage(
         .expect("LLM request failed");
 
     let status = resp.status();
-    let payload:Value = resp.json().await.expect("invalid LLM JSON response");
-    assert!(
-        status.is_success(),
-        "LLM API error ({status}): {payload}"
-    );
+    let payload: Value = resp.json().await.expect("invalid LLM JSON response");
+    assert!(status.is_success(), "LLM API error ({status}): {payload}");
 
     let prompt_tokens = payload["usage"]["prompt_tokens"]
         .as_u64()
